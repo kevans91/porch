@@ -4,6 +4,7 @@
 -- SPDX-License-Identifier: BSD-2-Clause
 --
 
+local core = require("porch.core")
 local direct = require("porch.direct")
 
 local generator = {}
@@ -12,6 +13,7 @@ local inbuf = ""
 local outbuf = ""
 local process
 local scriptf
+local signaled = false
 
 -- Escape for double quotes and escape characters
 local function escape_arg(str)
@@ -146,6 +148,12 @@ local function input(str)
 		if #inbuf > 0 then
 			input_line(inbuf)
 		end
+
+		-- If we got here because of a signal that we forwarded, then
+		-- the script should expect the process to go away, too.
+		if signaled then
+			scriptf:write("eof()\n")
+		end
 		return
 	end
 
@@ -153,6 +161,35 @@ local function input(str)
 	if clear_inbuf then
 		inbuf = ""
 	end
+end
+
+-- A signal was forwarded to the process; record it so that the script ends the
+-- same way that our session did.
+local function signal(signo)
+	local signame
+
+	for name, num in pairs(core.signals) do
+		if num == signo then
+			signame = name
+			break
+		end
+	end
+
+	-- Anything already typed went to the process before the signal did.
+	if #inbuf > 0 then
+		input_line(inbuf, false)
+		inbuf = ""
+	else
+		dump_matches()
+	end
+
+	if signame then
+		scriptf:write("signal(signals." .. signame .. ")\n\n")
+	else
+		scriptf:write("signal(" .. signo .. ")\n\n")
+	end
+
+	signaled = true
 end
 
 -- XXX Remove?
@@ -184,7 +221,7 @@ function generator.generate_script(scriptfile, config)
 	scriptf:write(")\n\n")
 	scriptf:write("release()\n\n")
 
-	return process:proxy(io.stdin, output, input)
+	return process:proxy(io.stdin, output, input, nil, signal)
 end
 
 return generator
