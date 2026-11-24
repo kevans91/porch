@@ -123,7 +123,7 @@ local function input_line(write_line, terminate)
 	dump_matches()
 
 	scriptf:write("write \"")
-	scriptf:write(escape_arg(write_line:match("[^\r\n]+")))
+	scriptf:write(escape_arg(write_line:match("[^\r\n]*")))
 	if terminate then
 		scriptf:write("\\r")
 	end
@@ -161,8 +161,10 @@ local function input(str)
 	end
 
 	while inbuf:match("[\r\n]") do
-		-- Chop off the next line
-		local write_line = inbuf:match("[^\r\n]+[\r\n]+")
+		-- Chop off the next line; it may be empty if the user just hit
+		-- enter.
+		local write_line = inbuf:match("^[^\r\n]*\r\n") or
+		    inbuf:match("^[^\r\n]*[\r\n]")
 		inbuf = inbuf:sub(#write_line + 1)
 
 		input_line(write_line, true)
