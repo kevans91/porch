@@ -442,7 +442,10 @@ function Process:write(data, cfg)
 		end
 	end
 	if self.log then
-		local log_write = self.log_writes or (cfg and cfg.log)
+		local log_write = self.log_writes
+		if cfg and cfg.log ~= nil then
+			log_write = cfg.log
+		end
 
 		if log_write then
 			if cfg and type(cfg.log) == "string" then
