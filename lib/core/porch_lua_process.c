@@ -426,11 +426,11 @@ porchlua_process_proxy(lua_State *L)
 	struct porch_process *self;
 	luaL_Stream *p;
 	FILE *inf;
-	struct termios term;
-	int infd, outfd, ready, ret, timeout;
-	bool bailed, eof, has_pulse;
+	struct termios oterm, term;
+	int infd, outfd, ready, ret, serrno, timeout;
+	bool bailed, eof, has_pulse, restore;
 
-	bailed = eof = false;
+	bailed = eof = restore = false;
 	self = luaL_checkudata(L, 1, ORCHLUA_PROCESSHANDLE);
 	p = (luaL_Stream *)luaL_checkudata(L, 2, LUA_FILEHANDLE);
 	luaL_checktype(L, 3, LUA_TFUNCTION);	/* outputfn */
@@ -448,29 +448,28 @@ porchlua_process_proxy(lua_State *L)
 
 	infd = dup(fileno(inf));
 	if (infd == -1) {
-		int serrno = errno;
+		serrno = errno;
 
 		luaL_pushfail(L);
 		lua_pushstring(L, strerror(serrno));
 		return (2);
 	}
 
-	if (tcgetattr(infd, &term) == 0) {
+	if (tcgetattr(infd, &oterm) == 0) {
+		term = oterm;
 		term.c_lflag &= ~(ICANON | ISIG);
 
 		if (tcsetattr(infd, TCSANOW, &term) != 0) {
-			int serrno = errno;
-
-			luaL_pushfail(L);
-			lua_pushstring(L, strerror(serrno));
-			return (2);
+			serrno = errno;
+			ret = 2;
+			goto fail;
 		}
-	} else if (errno != ENOTTY) {
-		int serrno = errno;
 
-		luaL_pushfail(L);
-		lua_pushstring(L, strerror(serrno));
-		return (2);
+		restore = true;
+	} else if (errno != ENOTTY) {
+		serrno = errno;
+		ret = 2;
+		goto fail;
 	}
 
 	pfd[0].fd = outfd;
@@ -484,11 +483,9 @@ porchlua_process_proxy(lua_State *L)
 		if (ready == -1 && errno == EINTR)
 			continue;
 		if (ready == -1) {
-			int serrno = errno;
-
-			luaL_pushfail(L);
-			lua_pushstring(L, strerror(serrno));
-			return (2);
+			serrno = errno;
+			ret = 2;
+			goto fail;
 		}
 
 		if (ready == 0) {
@@ -509,7 +506,7 @@ porchlua_process_proxy(lua_State *L)
 			ret = porchlua_process_proxy_read(L, outfd, 3, &eof);
 
 			if (ret > 0)
-				return (ret);
+				goto out;
 
 			if (eof) {
 				if (self->pid == 0 ||
@@ -525,7 +522,7 @@ porchlua_process_proxy(lua_State *L)
 		if ((pfd[1].revents & POLLIN) != 0) {
 			ret = porchlua_process_proxy_read(L, infd, 4, &eof);
 			if (ret > 0)
-				return (ret);
+				goto out;
 
 			if (eof)
 				bailed = true;
@@ -541,7 +538,17 @@ porchlua_process_proxy(lua_State *L)
 	}
 
 	lua_pushboolean(L, !bailed);
-	return (1);
+	ret = 1;
+	goto out;
+
+fail:
+	luaL_pushfail(L);
+	lua_pushstring(L, strerror(serrno));
+out:
+	if (restore)
+		(void)tcsetattr(infd, TCSANOW, &oterm);
+	close(infd);
+	return (ret);
 }
 
 /*
