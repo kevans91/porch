@@ -48,9 +48,9 @@ static int porch_newpt(void);
 
 /* Child */
 static pid_t porch_newsess(porch_ipc_t);
-static void porch_usept(porch_ipc_t, pid_t, int, struct termios *);
+static void porch_usept(porch_ipc_t, pid_t, int);
 static void porch_child_error(porch_ipc_t, const char *, ...) __printflike(2, 3);
-static void porch_exec(porch_ipc_t, int, const char *[], struct termios *);
+static void porch_exec(porch_ipc_t, int, const char *[]);
 
 /* Both */
 static int porch_wait(porch_ipc_t);
@@ -88,7 +88,6 @@ porch_spawn(int argc, const char *argv[], struct porch_process *p,
 	if (pid == -1) {
 		err(1, "fork");
 	} else if (pid == 0) {
-		struct termios t;
 		porch_ipc_t ipc;
 
 		/* Child */
@@ -102,12 +101,12 @@ porch_spawn(int argc, const char *argv[], struct porch_process *p,
 
 		sess = porch_newsess(ipc);
 
-		porch_usept(ipc, sess, p->termctl, &t);
+		porch_usept(ipc, sess, p->termctl);
 		assert(p->termctl >= 0);
 		close(p->termctl);
 		p->termctl = -1;
 
-		porch_exec(ipc, argc, argv, &t);
+		porch_exec(ipc, argc, argv);
 	}
 
 	p->released = false;
@@ -205,33 +204,6 @@ out:
 	free(str);
 	porch_ipc_close(ipc);
 	_exit(1);
-}
-
-static int
-porch_child_termios_inquiry(porch_ipc_t ipc, struct porch_ipc_msg *inmsg __unused,
-    void *cookie)
-{
-	struct porch_ipc_msg *msg;
-	struct termios *child_termios = cookie, *parent_termios;
-	int error, serr;
-
-	/* Send term attributes back over the wire. */
-	msg = porch_ipc_msg_alloc(IPC_TERMIOS_SET, sizeof(*child_termios),
-	    (void **)&parent_termios);
-	if (msg == NULL) {
-		errno = EINVAL;
-		return (-1);
-	}
-
-	memcpy(parent_termios, child_termios, sizeof(*child_termios));
-
-	error = porch_ipc_send(ipc, msg);
-	serr = errno;
-
-	porch_ipc_msg_free(msg);
-	if (error != 0)
-		errno = serr;
-	return (error);
 }
 
 static int
@@ -485,8 +457,7 @@ porch_child_sigcatch(porch_ipc_t ipc, struct porch_ipc_msg *msg,
 }
 
 static void
-porch_exec(porch_ipc_t ipc, int argc __unused, const char *argv[],
-    struct termios *t)
+porch_exec(porch_ipc_t ipc, int argc __unused, const char *argv[])
 {
 	int error;
 
@@ -494,7 +465,6 @@ porch_exec(porch_ipc_t ipc, int argc __unused, const char *argv[],
 
 	/*
 	 * Register a couple of events that the script may want to use:
-	 * - IPC_TERMIOS_INQUIRY: sent our terminal attributes back over.
 	 * - IPC_ENV_SETUP: setup environment variables.
 	 * - IPC_CHDIR: change cwd.
 	 * - IPC_SETGROUPS: setgroups(2)
@@ -502,8 +472,6 @@ porch_exec(porch_ipc_t ipc, int argc __unused, const char *argv[],
 	 * - IPC_SETMASK: set signal mask
 	 * - IPC_SIGCATCH: configure caught/uncaught signals
 	 */
-	porch_ipc_register(ipc, IPC_TERMIOS_INQUIRY, porch_child_termios_inquiry,
-	    t);
 	porch_ipc_register(ipc, IPC_ENV_SETUP, porch_child_env_setup, NULL);
 	porch_ipc_register(ipc, IPC_CHDIR, porch_child_chdir, NULL);
 	porch_ipc_register(ipc, IPC_SETGROUPS, porch_child_setgroups, NULL);
@@ -569,7 +537,7 @@ porch_newsess(porch_ipc_t ipc)
 }
 
 static void
-porch_usept(porch_ipc_t ipc, pid_t sess, int termctl, struct termios *t)
+porch_usept(porch_ipc_t ipc, pid_t sess, int termctl)
 {
 	const char *name;
 	int target;
@@ -584,9 +552,6 @@ porch_usept(porch_ipc_t ipc, pid_t sess, int termctl, struct termios *t)
 
 	if (tcsetsid(target, sess) == -1)
 		porch_child_error(ipc, "tcsetsid");
-
-	if (tcgetattr(target, t) == -1)
-		porch_child_error(ipc, "tcgetattr");
 
 	/* XXX Accept mask, buffering? */
 	dup2(target, STDIN_FILENO);

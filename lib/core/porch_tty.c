@@ -89,6 +89,7 @@ porchlua_term_fetch_cc(lua_State *L, struct termios *term)
 static int
 porchlua_term_fetch(lua_State *L)
 {
+	struct termios term;
 	struct porch_term *self;
 	const char *which;
 	int retvals = 0, top;
@@ -99,20 +100,32 @@ porchlua_term_fetch(lua_State *L)
 		return (1);
 	}
 
+	/*
+	 * The process may change its own terminal settings at any time, so we
+	 * always grab them fresh from the pty.
+	 */
+	if (tcgetattr(self->proc->termctl, &term) == -1) {
+		int serrno = errno;
+
+		luaL_pushfail(L);
+		lua_pushstring(L, strerror(serrno));
+		return (2);
+	}
+
 	for (int i = 1; i < top; i++) {
 		which = luaL_checkstring(L, i + 1);
 
 		if (strcmp(which, "iflag") == 0) {
-			lua_pushnumber(L, self->term.c_iflag);
+			lua_pushnumber(L, term.c_iflag);
 		} else if (strcmp(which, "oflag") == 0) {
-			lua_pushnumber(L, self->term.c_oflag);
+			lua_pushnumber(L, term.c_oflag);
 		} else if (strcmp(which, "cflag") == 0) {
-			lua_pushnumber(L, self->term.c_cflag);
+			lua_pushnumber(L, term.c_cflag);
 		} else if (strcmp(which, "lflag") == 0) {
-			lua_pushnumber(L, self->term.c_lflag);
+			lua_pushnumber(L, term.c_lflag);
 		} else if (strcmp(which, "cc") == 0) {
 			lua_newtable(L);
-			porchlua_term_fetch_cc(L, &self->term);
+			porchlua_term_fetch_cc(L, &term);
 		} else {
 			lua_pushnil(L);
 		}
@@ -207,7 +220,14 @@ porchlua_term_update(lua_State *L)
 
 	lua_settop(L, 2);
 
-	updated = self->term;
+	if (tcgetattr(self->proc->termctl, &updated) == -1) {
+		int serrno = errno;
+
+		luaL_pushfail(L);
+		lua_pushstring(L, strerror(serrno));
+		return (2);
+	}
+
 	for (fieldp = &fields[0]; *fieldp != NULL; fieldp++) {
 		field = *fieldp;
 
@@ -259,8 +279,7 @@ porchlua_term_update(lua_State *L)
 		lua_pop(L, 1);
 	}
 
-	self->term = updated;
-	if (tcsetattr(self->proc->termctl, TCSANOW, &self->term) == -1) {
+	if (tcsetattr(self->proc->termctl, TCSANOW, &updated) == -1) {
 		int serrno = errno;
 
 		luaL_pushfail(L);
@@ -418,13 +437,14 @@ porchlua_setup_tty(lua_State *L)
 }
 
 int
-porchlua_tty_alloc(lua_State *L, const struct porch_term *copy,
+porchlua_tty_alloc(lua_State *L, struct porch_process *proc,
     struct porch_term **otermp)
 {
 	struct porch_term *term;
 
 	term = lua_newuserdata(L, sizeof(*term));
-	memcpy(term, copy, sizeof(*copy));
+	term->proc = proc;
+	term->winsz_valid = false;
 
 	*otermp = term;
 

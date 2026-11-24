@@ -974,28 +974,6 @@ err:
 }
 
 static int
-porchlua_process_term_set(porch_ipc_t ipc __unused, struct porch_ipc_msg *msg,
-    void *cookie)
-{
-	struct porch_term *term = cookie;
-	struct termios *child_termios;
-	struct termios *parent_termios = &term->term;
-	size_t datasz;
-
-	child_termios = porch_ipc_msg_payload(msg, &datasz);
-	if (child_termios == NULL || datasz != sizeof(*child_termios)) {
-		errno = EINVAL;
-		return (-1);
-	}
-
-	memcpy(parent_termios, child_termios, sizeof(*child_termios));
-	term->initialized = true;
-	term->winsz_valid = false;
-
-	return (0);
-}
-
-static int
 porch_sigset2table(lua_State *L, const sigset_t *sigset)
 {
 	int ret, sigmax;
@@ -1226,79 +1204,16 @@ failed:
 static int
 porchlua_process_term(lua_State *L)
 {
-	struct porch_term sterm;
-	struct porch_ipc_msg *cmsg;
 	struct porch_process *self;
-	int error, retvals;
 
-	retvals = 0;
 	self = luaL_checkudata(L, 1, ORCHLUA_PROCESSHANDLE);
-	if (!porch_ipc_okay(self->ipc)) {
-		luaL_pushfail(L);
-		lua_pushstring(L, "process already released");
-		return (2);
-	} else if (self->term != NULL) {
+	if (self->term != NULL) {
 		luaL_pushfail(L);
 		lua_pushstring(L, "process term already generated");
 		return (2);
 	}
 
-	sterm.proc = self;
-	sterm.initialized = false;
-	porch_ipc_register(self->ipc, IPC_TERMIOS_SET, porchlua_process_term_set,
-	    &sterm);
-
-	/*
-	 * The client is only responding to our messages up until we release, so
-	 * there shouldn't be anything in the queue.  We'll just fire this off,
-	 * and wait for a response to become ready.
-	 */
-	if ((error = porch_ipc_send_nodata(self->ipc,
-	    IPC_TERMIOS_INQUIRY)) != 0) {
-		error = errno;
-		goto out;
-	}
-
-	if (porch_ipc_wait(self->ipc, NULL) == -1) {
-		error = errno;
-		goto out;
-	}
-
-	if (porch_ipc_recv(self->ipc, &cmsg) != 0) {
-		error = errno;
-		goto out;
-	}
-
-	if (cmsg != NULL) {
-		luaL_pushfail(L);
-		lua_pushfstring(L, "unexpected message type '%d'",
-		    porch_ipc_msg_tag(cmsg));
-
-		porch_ipc_msg_free(cmsg);
-		cmsg = NULL;
-
-		retvals = 2;
-		goto out;
-	} else if (!sterm.initialized) {
-		luaL_pushfail(L);
-		lua_pushstring(L, "unknown unexpected message received");
-		retvals = 2;
-		goto out;
-	}
-
-	retvals = porchlua_tty_alloc(L, &sterm, &self->term);
-
-out:
-	/* Deallocate the slot */
-	porch_ipc_register(self->ipc, IPC_TERMIOS_SET, NULL, NULL);
-	if (error != 0 && retvals == 0) {
-		luaL_pushfail(L);
-		lua_pushstring(L, strerror(error));
-
-		retvals = 2;
-	}
-
-	return (retvals);
+	return (porchlua_tty_alloc(L, self, &self->term));
 }
 
 static int

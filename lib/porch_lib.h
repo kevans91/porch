@@ -36,9 +36,6 @@ enum porch_ipc_tag {
 	IPC_NOXMIT = 0,
 	IPC_RELEASE,		/* Bidrectional */
 	IPC_ERROR,		/* Child -> Parent */
-	IPC_TERMIOS_INQUIRY,	/* Parent -> Child */
-	IPC_TERMIOS_SET,	/* Child -> Parent */
-	IPC_TERMIOS_ACK,	/* Child -> Parent */
 	IPC_ENV_SETUP,		/* Parent -> Child */
 	IPC_ENV_ACK,		/* Child -> Parent */
 	IPC_CHDIR,		/* Parent -> Child */
@@ -104,10 +101,8 @@ struct porch_sigcatch {
 };
 
 struct porch_term {
-	struct termios		term;
 	struct winsize		winsz;
 	struct porch_process	*proc;
-	bool			initialized;
 	bool			winsz_valid;
 };
 
@@ -148,7 +143,7 @@ int porch_spawn(int, const char *[], struct porch_process *, porch_ipc_handler *
 
 /* porch_tty.c */
 int porchlua_setup_tty(lua_State *);
-int porchlua_tty_alloc(lua_State *, const struct porch_term *,
+int porchlua_tty_alloc(lua_State *, struct porch_process *,
     struct porch_term **);
 
 extern const struct porchlua_tty_cntrl porchlua_cntrl_chars[];
