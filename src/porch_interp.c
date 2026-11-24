@@ -8,6 +8,7 @@
 
 #include <assert.h>
 #include <err.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -160,7 +161,7 @@ porch_interp(const char *scriptf, const char *porch_invoke_path,
     int argc, const char * const argv[])
 {
 	lua_State *L;
-	int status;
+	int signo = 0, status;
 
 	L = luaL_newstate();
 	if (L == NULL)
@@ -244,12 +245,23 @@ porch_interp(const char *scriptf, const char *porch_invoke_path,
 			break;
 		}
 
-		if (lua_pcall(L, nargs, 2, 0) == LUA_OK && !lua_isnil(L, -2))
+		if (lua_pcall(L, nargs, 2, 0) == LUA_OK && !lua_isnil(L, -2)) {
 			status = lua_toboolean(L, -2) ? 0 : 1;
-		else
+
+			/*
+			 * porchgen: a signal interrupted the session; we'll
+			 * re-raise it once everything has been flushed out.
+			 */
+			if (porch_mode == PMODE_GENERATE && status != 0 &&
+			    lua_isinteger(L, -1))
+				signo = lua_tointeger(L, -1);
+		} else {
 			status = porch_interp_error(L);
+		}
 	}
 
 	lua_close(L);
+	if (signo != 0)
+		raise(signo);
 	return (status);
 }

@@ -14,6 +14,7 @@
 #include <assert.h>
 #include <err.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <grp.h>
 #include <poll.h>
 #include <pwd.h>
@@ -417,26 +418,199 @@ retry:
 }
 
 /*
- * proxy(file, outputfn, inputfn[, pulsefn]) -- signal that we're proxy'ing the
- * `file` stream into the process.  Lines read from `file` will be passed into
- * the `inputfn` for processing, and lines read from the process will be passed
- * into the `outputfn` for processing.  This function will put the `file`
- * stream into unbuffered mode.  If `file` is a tty, it will also have echo
- * disabled for the duration; any echo will come from the process' side.  The
- * `pulsefn` will be invoked every second if there is no input or output.
+ * Signals that would normally terminate us, which we'll intercept while
+ * proxying so that we can wind down gracefully and restore the tty first.
+ */
+static const int porchlua_proxy_signals[] = {
+	SIGHUP, SIGINT, SIGQUIT, SIGTERM,
+};
+#define	PROXY_NSIGNALS	\
+    (sizeof(porchlua_proxy_signals) / sizeof(porchlua_proxy_signals[0]))
+
+/*
+ * The signal handler just writes the signal number to this pipe, which proxy()
+ * polls along with everything else and keeps track of the signals as it reads
+ * them back.  A signal that lands just before we go into poll(2) still wakes us
+ * up that way; otherwise, we wouldn't notice it until something else happened,
+ * which might be never.  proxy() isn't reentrant, so one pipe will do.
+ *
+ * ppoll(2) was made for exactly this, but it's still not available everywhere
+ * that we want to run (most notably, macOS), so a self-pipe it is.  At least
+ * it works the same way everywhere.
+ */
+static int porchlua_proxy_wakeup[2] = { -1, -1 };
+
+/* What proxy() has seen come through the pipe so far. */
+struct porchlua_proxy_sigs {
+	int	signo;		/* Most recent terminating signal */
+	int	nsigs;		/* Terminating signals */
+};
+
+static void
+porchlua_process_proxy_signal(int signo)
+{
+	unsigned char sigbyte = signo;
+	int serrno;
+
+	/*
+	 * The pipe would have to be full for this to fail, and it holds far
+	 * more than the couple of signals that we'd ever care about.
+	 */
+	serrno = errno;
+	(void)write(porchlua_proxy_wakeup[1], &sigbyte, sizeof(sigbyte));
+	errno = serrno;
+}
+
+static int
+porchlua_process_proxy_wakeup_open(void)
+{
+	int flags;
+
+	if (pipe(porchlua_proxy_wakeup) != 0)
+		return (-1);
+
+	/* Neither end should block or leak into anything that we spawn. */
+	for (int i = 0; i < 2; i++) {
+		flags = fcntl(porchlua_proxy_wakeup[i], F_GETFL);
+		if (flags == -1 || fcntl(porchlua_proxy_wakeup[i], F_SETFL,
+		    flags | O_NONBLOCK) == -1 ||
+		    fcntl(porchlua_proxy_wakeup[i], F_SETFD, FD_CLOEXEC) == -1) {
+			int serrno = errno;
+
+			close(porchlua_proxy_wakeup[0]);
+			close(porchlua_proxy_wakeup[1]);
+			porchlua_proxy_wakeup[0] = porchlua_proxy_wakeup[1] = -1;
+			errno = serrno;
+			return (-1);
+		}
+	}
+
+	return (0);
+}
+
+/*
+ * Account for any signals that have come in since we last looked, and let the
+ * caller know if there were any.
+ */
+static bool
+porchlua_process_proxy_wakeup_drain(struct porchlua_proxy_sigs *sigs)
+{
+	unsigned char buf[32];
+	ssize_t readsz;
+	bool any = false;
+
+	while ((readsz = read(porchlua_proxy_wakeup[0], buf,
+	    sizeof(buf))) > 0) {
+		any = true;
+		for (ssize_t i = 0; i < readsz; i++) {
+			sigs->signo = buf[i];
+			sigs->nsigs++;
+		}
+	}
+
+	return (any);
+}
+
+static void
+porchlua_process_proxy_wakeup_close(void)
+{
+
+	close(porchlua_proxy_wakeup[0]);
+	close(porchlua_proxy_wakeup[1]);
+	porchlua_proxy_wakeup[0] = porchlua_proxy_wakeup[1] = -1;
+}
+
+static void
+porchlua_process_proxy_catch(struct sigaction *oacts, bool *caught)
+{
+	struct sigaction act = {
+		.sa_handler = porchlua_process_proxy_signal,
+	};
+	int signo;
+
+	/* No SA_RESTART, we need poll(2) to wake up. */
+	sigemptyset(&act.sa_mask);
+
+	for (size_t i = 0; i < PROXY_NSIGNALS; i++) {
+		signo = porchlua_proxy_signals[i];
+		caught[i] = false;
+
+		if (sigaction(signo, NULL, &oacts[i]) != 0)
+			continue;
+
+		/* Leave ignored signals alone, they won't hurt us. */
+		if ((oacts[i].sa_flags & SA_SIGINFO) == 0 &&
+		    oacts[i].sa_handler == SIG_IGN)
+			continue;
+
+		if (sigaction(signo, &act, NULL) == 0)
+			caught[i] = true;
+	}
+}
+
+static void
+porchlua_process_proxy_release(const struct sigaction *oacts,
+    const bool *caught)
+{
+
+	for (size_t i = 0; i < PROXY_NSIGNALS; i++) {
+		if (caught[i])
+			(void)sigaction(porchlua_proxy_signals[i], &oacts[i],
+			    NULL);
+	}
+}
+
+/*
+ * Pass a signal that we caught along to whatever is running in the foreground
+ * of the process' tty, as the tty would if it had generated the signal itself.
+ * That may not be the process we spawned, e.g., if it's a shell.
+ */
+static void
+porchlua_process_proxy_forward(struct porch_process *self, int signo)
+{
+	pid_t pgrp;
+
+	pgrp = tcgetpgrp(self->termctl);
+	if (pgrp > 0 && kill(-pgrp, signo) == 0)
+		return;
+
+	if (self->pid > 0)
+		(void)kill(self->pid, signo);
+}
+
+/*
+ * proxy(file, outputfn, inputfn[, pulsefn[, signalfn]]) -- signal that we're
+ * proxy'ing the `file` stream into the process.  Lines read from `file` will be
+ * passed into the `inputfn` for processing, and lines read from the process
+ * will be passed into the `outputfn` for processing.  This function will put
+ * the `file` stream into unbuffered mode.  If `file` is a tty, it will also
+ * have echo disabled for the duration; any echo will come from the process'
+ * side.
+ * The `pulsefn` will be invoked every second if there is no input or output.
+ *
+ * The first terminating signal received while proxying will be passed to the
+ * `signalfn`, if specified, then forwarded to the process, and we'll continue
+ * until it exits; a second will stop proxying immediately.  Either way, proxy()
+ * will then return false and the signal number so that the caller can wrap up
+ * and re-raise it if it wants to.  The previous signal actions will have been
+ * restored by then.
  */
 static int
 porchlua_process_proxy(lua_State *L)
 {
-	struct pollfd pfd[2];
+	struct sigaction oacts[PROXY_NSIGNALS];
+	struct porchlua_proxy_sigs sigs = { 0 };
+	struct pollfd pfd[3];
 	struct porch_process *self;
 	luaL_Stream *p;
 	FILE *inf;
 	struct termios oterm, term;
-	int infd, outfd, ready, ret, serrno, timeout;
-	bool bailed, eof, has_pulse, restore;
+	int forwarded, infd, outfd, ready, ret, serrno, timeout;
+	bool caught[PROXY_NSIGNALS];
+	bool bailed, eof, has_pulse, has_signalfn, restore;
 
 	bailed = eof = restore = false;
+	forwarded = 0;
 	self = luaL_checkudata(L, 1, ORCHLUA_PROCESSHANDLE);
 	p = (luaL_Stream *)luaL_checkudata(L, 2, LUA_FILEHANDLE);
 	luaL_checktype(L, 3, LUA_TFUNCTION);	/* outputfn */
@@ -448,6 +622,10 @@ porchlua_process_proxy(lua_State *L)
 	} else {
 		timeout = INFTIM;
 	}
+
+	has_signalfn = lua_gettop(L) >= 6 && !lua_isnil(L, 6);
+	if (has_signalfn)
+		luaL_checktype(L, 6, LUA_TFUNCTION);	/* signalfn */
 
 	inf = p->f;
 	outfd = self->termctl;
@@ -461,6 +639,17 @@ porchlua_process_proxy(lua_State *L)
 		return (2);
 	}
 
+	/* This needs to be in place before the signal handler is. */
+	if (porchlua_process_proxy_wakeup_open() != 0) {
+		serrno = errno;
+
+		close(infd);
+		luaL_pushfail(L);
+		lua_pushstring(L, strerror(serrno));
+		return (2);
+	}
+
+	porchlua_process_proxy_catch(oacts, caught);
 	if (tcgetattr(infd, &oterm) == 0) {
 		/*
 		 * The process' terminal is responsible for echoing input back
@@ -491,8 +680,37 @@ porchlua_process_proxy(lua_State *L)
 	pfd[1].fd = infd;
 	pfd[1].events = POLLIN;
 
+	pfd[2].fd = porchlua_proxy_wakeup[0];
+	pfd[2].events = POLLIN;
+
 	while (!eof) {
-		ready = poll(pfd, 2, timeout);
+		/*
+		 * If a signal lands after we drain the pipe here, the pipe will
+		 * be ready when we poll(2) and we'll come right back to deal
+		 * with it.  The first one gets forwarded and we keep going
+		 * until the process exits; if we get another, then the user's
+		 * run out of patience and we just bail out.
+		 */
+		porchlua_process_proxy_wakeup_drain(&sigs);
+		if (sigs.nsigs > 1) {
+			bailed = true;
+			break;
+		} else if (sigs.nsigs != 0 && forwarded == 0) {
+			forwarded = sigs.signo;
+
+			if (has_signalfn) {
+				lua_pushvalue(L, 6);
+				lua_pushinteger(L, forwarded);
+				if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
+					ret = -1;
+					goto out;
+				}
+			}
+
+			porchlua_process_proxy_forward(self, forwarded);
+		}
+
+		ready = poll(pfd, 3, timeout);
 		if (ready == -1 && errno == EINTR)
 			continue;
 		if (ready == -1) {
@@ -500,6 +718,18 @@ porchlua_process_proxy(lua_State *L)
 			ret = 2;
 			goto fail;
 		}
+
+		/*
+		 * If a signal came in, go back around to deal with it first,
+		 * since anything else that's ready now may well have arrived
+		 * after it, e.g., input typed right after it.  We have to check
+		 * the pipe itself rather than what poll(2) said about it: one
+		 * that came in as poll(2) was returning with something else
+		 * ready will have been handled by now, but too late to show up
+		 * in revents.
+		 */
+		if (porchlua_process_proxy_wakeup_drain(&sigs))
+			continue;
 
 		if (ready == 0) {
 			assert(has_pulse);
@@ -557,8 +787,16 @@ porchlua_process_proxy(lua_State *L)
 		}
 	}
 
-	lua_pushboolean(L, !bailed);
-	ret = 1;
+	/* Count anything that came in while we were wrapping up, too. */
+	porchlua_process_proxy_wakeup_drain(&sigs);
+	if (sigs.nsigs != 0) {
+		lua_pushboolean(L, false);
+		lua_pushinteger(L, sigs.signo);
+		ret = 2;
+	} else {
+		lua_pushboolean(L, !bailed);
+		ret = 1;
+	}
 	goto out;
 
 fail:
@@ -568,6 +806,10 @@ out:
 	if (restore)
 		(void)tcsetattr(infd, TCSANOW, &oterm);
 	close(infd);
+	porchlua_process_proxy_release(oacts, caught);
+
+	/* Our handler's gone now, so nothing else will come through the pipe. */
+	porchlua_process_proxy_wakeup_close();
 
 	/* One of the callbacks raised an error, now we can let it go. */
 	if (ret == -1)
