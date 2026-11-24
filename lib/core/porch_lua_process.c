@@ -444,6 +444,7 @@ static int porchlua_proxy_wakeup[2] = { -1, -1 };
 struct porchlua_proxy_sigs {
 	int	signo;		/* Most recent terminating signal */
 	int	nsigs;		/* Terminating signals */
+	int	nwinch;		/* SIGWINCHes */
 };
 
 static void
@@ -503,8 +504,12 @@ porchlua_process_proxy_wakeup_drain(struct porchlua_proxy_sigs *sigs)
 	    sizeof(buf))) > 0) {
 		any = true;
 		for (ssize_t i = 0; i < readsz; i++) {
-			sigs->signo = buf[i];
-			sigs->nsigs++;
+			if (buf[i] == SIGWINCH) {
+				sigs->nwinch++;
+			} else {
+				sigs->signo = buf[i];
+				sigs->nsigs++;
+			}
 		}
 	}
 
@@ -521,7 +526,8 @@ porchlua_process_proxy_wakeup_close(void)
 }
 
 static void
-porchlua_process_proxy_catch(struct sigaction *oacts, bool *caught)
+porchlua_process_proxy_catch(struct sigaction *oacts, bool *caught,
+    struct sigaction *owinch)
 {
 	struct sigaction act = {
 		.sa_handler = porchlua_process_proxy_signal,
@@ -530,6 +536,13 @@ porchlua_process_proxy_catch(struct sigaction *oacts, bool *caught)
 
 	/* No SA_RESTART, we need poll(2) to wake up. */
 	sigemptyset(&act.sa_mask);
+
+	/*
+	 * SIGWINCH is only used to keep the process' window size in sync with
+	 * ours; we'll pass it along to whoever had it before when we're done.
+	 */
+	if (sigaction(SIGWINCH, &act, owinch) != 0)
+		owinch->sa_handler = SIG_ERR;
 
 	for (size_t i = 0; i < PROXY_NSIGNALS; i++) {
 		signo = porchlua_proxy_signals[i];
@@ -550,7 +563,7 @@ porchlua_process_proxy_catch(struct sigaction *oacts, bool *caught)
 
 static void
 porchlua_process_proxy_release(const struct sigaction *oacts,
-    const bool *caught)
+    const bool *caught, const struct sigaction *owinch)
 {
 
 	for (size_t i = 0; i < PROXY_NSIGNALS; i++) {
@@ -558,6 +571,29 @@ porchlua_process_proxy_release(const struct sigaction *oacts,
 			(void)sigaction(porchlua_proxy_signals[i], &oacts[i],
 			    NULL);
 	}
+
+	if (owinch->sa_handler != SIG_ERR)
+		(void)sigaction(SIGWINCH, owinch, NULL);
+}
+
+/*
+ * Copy our window size over to the process' tty, which will notify it with a
+ * SIGWINCH if it actually changed.
+ */
+static int
+porchlua_process_proxy_winsize(struct porch_process *self, int infd,
+    struct winsize *ws)
+{
+
+	if (ioctl(infd, TIOCGWINSZ, ws) == -1)
+		return (-1);
+	if (ioctl(self->termctl, TIOCSWINSZ, ws) == -1)
+		return (-1);
+
+	/* The term object may have cached the old size. */
+	if (self->term != NULL)
+		self->term->winsz_valid = false;
+	return (0);
 }
 
 /*
@@ -579,14 +615,18 @@ porchlua_process_proxy_forward(struct porch_process *self, int signo)
 }
 
 /*
- * proxy(file, outputfn, inputfn[, pulsefn[, signalfn]]) -- signal that we're
- * proxy'ing the `file` stream into the process.  Lines read from `file` will be
- * passed into the `inputfn` for processing, and lines read from the process
- * will be passed into the `outputfn` for processing.  This function will put
- * the `file` stream into unbuffered mode.  If `file` is a tty, it will also
- * have echo disabled for the duration; any echo will come from the process'
- * side.
- * The `pulsefn` will be invoked every second if there is no input or output.
+ * proxy(file, outputfn, inputfn[, pulsefn[, signalfn[, resizefn]]]) -- signal
+ * that we're proxy'ing the `file` stream into the process.  Lines read from
+ * `file` will be passed into the `inputfn` for processing, and lines read from
+ * the process will be passed into the `outputfn` for processing.  This function
+ * will put the `file` stream into unbuffered mode.  If `file` is a tty, it will
+ * also have echo disabled for the duration; any echo will come from the
+ * process' side.  The `pulsefn` will be invoked every second if there is no
+ * input or output.
+ *
+ * If `file` is a tty, then the process' window size will also be kept in sync
+ * with it.  The `resizefn`, if specified, will be invoked with the new width
+ * and height whenever it changes after we've started.
  *
  * The first terminating signal received while proxying will be passed to the
  * `signalfn`, if specified, then forwarded to the process, and we'll continue
@@ -598,19 +638,20 @@ porchlua_process_proxy_forward(struct porch_process *self, int signo)
 static int
 porchlua_process_proxy(lua_State *L)
 {
-	struct sigaction oacts[PROXY_NSIGNALS];
+	struct sigaction oacts[PROXY_NSIGNALS], owinch;
 	struct porchlua_proxy_sigs sigs = { 0 };
 	struct pollfd pfd[3];
+	struct winsize ws;
 	struct porch_process *self;
 	luaL_Stream *p;
 	FILE *inf;
 	struct termios oterm, term;
-	int forwarded, infd, outfd, ready, ret, serrno, timeout;
+	int forwarded, infd, outfd, ready, ret, serrno, timeout, winches;
 	bool caught[PROXY_NSIGNALS];
-	bool bailed, eof, has_pulse, has_signalfn, restore;
+	bool bailed, eof, has_pulse, has_resizefn, has_signalfn, restore;
 
 	bailed = eof = restore = false;
-	forwarded = 0;
+	forwarded = winches = 0;
 	self = luaL_checkudata(L, 1, ORCHLUA_PROCESSHANDLE);
 	p = (luaL_Stream *)luaL_checkudata(L, 2, LUA_FILEHANDLE);
 	luaL_checktype(L, 3, LUA_TFUNCTION);	/* outputfn */
@@ -626,6 +667,10 @@ porchlua_process_proxy(lua_State *L)
 	has_signalfn = lua_gettop(L) >= 6 && !lua_isnil(L, 6);
 	if (has_signalfn)
 		luaL_checktype(L, 6, LUA_TFUNCTION);	/* signalfn */
+
+	has_resizefn = lua_gettop(L) >= 7 && !lua_isnil(L, 7);
+	if (has_resizefn)
+		luaL_checktype(L, 7, LUA_TFUNCTION);	/* resizefn */
 
 	inf = p->f;
 	outfd = self->termctl;
@@ -649,7 +694,7 @@ porchlua_process_proxy(lua_State *L)
 		return (2);
 	}
 
-	porchlua_process_proxy_catch(oacts, caught);
+	porchlua_process_proxy_catch(oacts, caught, &owinch);
 	if (tcgetattr(infd, &oterm) == 0) {
 		/*
 		 * The process' terminal is responsible for echoing input back
@@ -668,6 +713,12 @@ porchlua_process_proxy(lua_State *L)
 		}
 
 		restore = true;
+
+		/*
+		 * Our caller may have already done this before releasing the
+		 * process, but it's harmless to do again.
+		 */
+		(void)porchlua_process_proxy_winsize(self, infd, &ws);
 	} else if (errno != ENOTTY) {
 		serrno = errno;
 		ret = 2;
@@ -710,6 +761,21 @@ porchlua_process_proxy(lua_State *L)
 			porchlua_process_proxy_forward(self, forwarded);
 		}
 
+		if (sigs.nwinch != winches) {
+			winches = sigs.nwinch;
+
+			if (restore && porchlua_process_proxy_winsize(self,
+			    infd, &ws) == 0 && has_resizefn) {
+				lua_pushvalue(L, 7);
+				lua_pushinteger(L, ws.ws_col);
+				lua_pushinteger(L, ws.ws_row);
+				if (lua_pcall(L, 2, 0, 0) != LUA_OK) {
+					ret = -1;
+					goto out;
+				}
+			}
+		}
+
 		ready = poll(pfd, 3, timeout);
 		if (ready == -1 && errno == EINTR)
 			continue;
@@ -722,7 +788,7 @@ porchlua_process_proxy(lua_State *L)
 		/*
 		 * If a signal came in, go back around to deal with it first,
 		 * since anything else that's ready now may well have arrived
-		 * after it, e.g., input typed right after it.  We have to check
+		 * after it, e.g., input typed after a resize.  We have to check
 		 * the pipe itself rather than what poll(2) said about it: one
 		 * that came in as poll(2) was returning with something else
 		 * ready will have been handled by now, but too late to show up
@@ -806,10 +872,17 @@ out:
 	if (restore)
 		(void)tcsetattr(infd, TCSANOW, &oterm);
 	close(infd);
-	porchlua_process_proxy_release(oacts, caught);
+	porchlua_process_proxy_release(oacts, caught, &owinch);
 
-	/* Our handler's gone now, so nothing else will come through the pipe. */
+	/*
+	 * Our handler's gone now, so nothing else will come through the pipe.
+	 * Pass any SIGWINCH along to whoever had it before us, since they may
+	 * have missed a size change in the meantime.
+	 */
+	porchlua_process_proxy_wakeup_drain(&sigs);
 	porchlua_process_proxy_wakeup_close();
+	if (owinch.sa_handler != SIG_ERR && sigs.nwinch != 0)
+		raise(SIGWINCH);
 
 	/* One of the callbacks raised an error, now we can let it go. */
 	if (ret == -1)

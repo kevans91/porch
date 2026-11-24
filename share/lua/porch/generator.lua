@@ -11,9 +11,12 @@ local generator = {}
 
 local inbuf = ""
 local outbuf = ""
+local pending_size
 local process
 local scriptf
 local signaled = false
+
+local flush_size
 
 -- Escape for double quotes and escape characters
 local function escape_arg(str)
@@ -55,6 +58,7 @@ local function output(str)
 		return
 	end
 
+	flush_size()
 	outbuf = outbuf .. str
 	io.stdout:write(str)
 end
@@ -93,7 +97,29 @@ local function dump_matches()
 	end
 end
 
+local function write_size(width, height)
+	-- size() is processed immediately, so it needs to be queued up to
+	-- happen at the right point.
+	scriptf:write("enqueue(function()\n")
+	scriptf:write("\tsize(" .. width .. ", " .. height .. ")\n")
+	scriptf:write("end)\n\n")
+end
+
+-- Record a resize that happened since we last recorded anything, before
+-- anything that it might have caused.  Consecutive resizes without anything in
+-- between are coalesced, since we only care about where it ended up.
+function flush_size()
+	if not pending_size then
+		return
+	end
+
+	dump_matches()
+	write_size(pending_size.width, pending_size.height)
+	pending_size = nil
+end
+
 local function input_line(write_line, terminate)
+	flush_size()
 	dump_matches()
 
 	scriptf:write("write \"")
@@ -149,6 +175,8 @@ local function input(str)
 			input_line(inbuf)
 		end
 
+		flush_size()
+
 		-- If we got here because of a signal that we forwarded, then
 		-- the script should expect the process to go away, too.
 		if signaled then
@@ -175,6 +203,8 @@ local function signal(signo)
 		end
 	end
 
+	flush_size()
+
 	-- Anything already typed went to the process before the signal did.
 	if #inbuf > 0 then
 		input_line(inbuf, false)
@@ -190,6 +220,13 @@ local function signal(signo)
 	end
 
 	signaled = true
+end
+
+local function resize(width, height)
+	pending_size = {
+		width = width,
+		height = height,
+	}
 end
 
 -- XXX Remove?
@@ -219,9 +256,18 @@ function generator.generate_script(scriptfile, config)
 	end
 
 	scriptf:write(")\n\n")
+
+	-- Start the process off with our window size before it's released, both
+	-- now and when the script is replayed.
+	local width, height = core.winsize(io.stdin)
+	if width and (width ~= 0 or height ~= 0) then
+		assert(process.term:size(width, height))
+		write_size(width, height)
+	end
+
 	scriptf:write("release()\n\n")
 
-	return process:proxy(io.stdin, output, input, nil, signal)
+	return process:proxy(io.stdin, output, input, nil, signal, resize)
 end
 
 return generator

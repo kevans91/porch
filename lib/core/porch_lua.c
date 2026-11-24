@@ -430,6 +430,33 @@ porchlua_uid(lua_State *L)
 	return (1);
 }
 
+/*
+ * winsize(file) -- returns the width and height of the tty that `file` refers
+ * to, or fail and an error if it's not a tty.
+ */
+static int
+porchlua_winsize(lua_State *L)
+{
+	struct winsize ws;
+	luaL_Stream *p;
+
+	p = (luaL_Stream *)luaL_checkudata(L, 1, LUA_FILEHANDLE);
+	if (p->closef == NULL)
+		return (luaL_error(L, "attempt to use a closed file"));
+
+	if (ioctl(fileno(p->f), TIOCGWINSZ, &ws) == -1) {
+		int serrno = errno;
+
+		luaL_pushfail(L);
+		lua_pushstring(L, strerror(serrno));
+		return (2);
+	}
+
+	lua_pushinteger(L, ws.ws_col);
+	lua_pushinteger(L, ws.ws_row);
+	return (2);
+}
+
 #define	REG_SIMPLE(n)	{ #n, porchlua_ ## n }
 static const struct luaL_Reg porchlib[] = {
 	REG_SIMPLE(gid),
@@ -440,6 +467,7 @@ static const struct luaL_Reg porchlib[] = {
 	REG_SIMPLE(spawn),
 	REG_SIMPLE(time),
 	REG_SIMPLE(uid),
+	REG_SIMPLE(winsize),
 	{ "wrap_status", porchlua_process_wrap_status },
 	{ NULL, NULL },
 };
