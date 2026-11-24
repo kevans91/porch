@@ -6,11 +6,13 @@
 
 local core = require("porch.core")
 local direct = require("porch.direct")
+local tty = core.tty
 
 local generator = {}
 
 local inbuf = ""
 local outbuf = ""
+local pending_echo = ""
 local pending_size
 local process
 local scriptf
@@ -52,6 +54,58 @@ local function escape_pattern(str)
 	return nstr
 end
 
+local function isprint(val)
+	if val >= 0x20 then
+		return true
+	end
+
+	-- Control characters that we consider printable
+	return val == 0x09 or val == 0x0a or val == 0x0d
+end
+
+-- Strip any echo of our input from the front of str.  The echo may come from
+-- the process' tty or from the other end of something like ssh(1), and we don't
+-- want it in the generated script either way: porch(1) disables echo by
+-- default, and a remote echo won't arrive until after the write that caused it,
+-- so a match on it would never succeed.  If the output doesn't look like an
+-- echo of what we wrote, then we assume that echo is disabled and stop looking.
+local function strip_echo(str)
+	local pos = 1
+
+	while #pending_echo > 0 and pos <= #str do
+		local chr = pending_echo:sub(1, 1)
+		local val = chr:byte(1)
+		local echoed
+
+		if chr == "\r" or chr == "\n" then
+			echoed = str:match("^\r*\n", pos) or str:match("^\r+", pos)
+		elseif isprint(val) then
+			if str:sub(pos, pos) == chr then
+				echoed = chr
+			end
+		else
+			-- ECHOCTL renders these as ^X, and VEOF is followed by
+			-- backspaces to erase it.
+			local ctl = string.char(0x40 + val):gsub("%p", "%%%0")
+
+			echoed = str:match("^%^" .. ctl .. "\b*", pos)
+			if not echoed and str:sub(pos, pos) == chr then
+				echoed = chr
+			end
+		end
+
+		if not echoed then
+			pending_echo = ""
+			break
+		end
+
+		pos = pos + #echoed
+		pending_echo = pending_echo:sub(2)
+	end
+
+	return str:sub(pos)
+end
+
 local function output(str)
 	if not str then
 		-- EOF
@@ -59,8 +113,8 @@ local function output(str)
 	end
 
 	flush_size()
-	outbuf = outbuf .. str
 	io.stdout:write(str)
+	outbuf = outbuf .. strip_echo(str)
 end
 
 local function dump_matches()
@@ -133,14 +187,6 @@ end
 local function input(str)
 	local clear_inbuf = false
 
-	local function isprint(val)
-		if val >= 0x20 then
-			return true
-		end
-
-		-- Control characters that we consider printable
-		return val == 0x09 or val == 0x0a or val == 0x0d
-	end
 	if str then
 		for i = 1, #str do
 			local chr = str:sub(i, i)
@@ -185,6 +231,17 @@ local function input(str)
 			scriptf:write("eof()\n")
 		end
 		return
+	end
+
+	-- Only expect an echo if the tty would echo it, or if it's in raw mode.
+	-- In the latter case the process is likely doing its own line editing
+	-- (e.g., a shell) or proxying to something that will (e.g., ssh(1)).
+	-- -ECHO with ICANON is what we would see at a password prompt.
+	local lflag = process.term:fetch("lflag")
+	if lflag & tty.lflag.ECHO ~= 0 or lflag & tty.lflag.ICANON == 0 then
+		pending_echo = pending_echo .. str
+	else
+		pending_echo = ""
 	end
 
 	process:write(str)
@@ -240,6 +297,12 @@ function generator.generate_script(scriptfile, config)
 	end
 
 	process = direct.spawn(table.unpack(config.command))
+
+	-- Unlike with porch(1), we don't want to disable ECHO by default.
+	local term = process.term
+	local mask = term:fetch("lflag")
+	mask = mask | tty.lflag.ECHO
+	assert(term:update({lflag = mask}))
 
 	io.stdout:setvbuf("no")
 	scriptf = assert(io.open(scriptfile, "w"))
