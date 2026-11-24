@@ -407,7 +407,12 @@ retry:
 		lua_pushlstring(L, buf, readsz);
 	}
 
-	lua_call(L, 1, 0);
+	/*
+	 * Our caller needs to clean up before an error escapes, so we leave the
+	 * error object on the stack for it to rethrow.
+	 */
+	if (lua_pcall(L, 1, 0, 0) != LUA_OK)
+		return (-1);
 	return (0);
 }
 
@@ -416,8 +421,9 @@ retry:
  * `file` stream into the process.  Lines read from `file` will be passed into
  * the `inputfn` for processing, and lines read from the process will be passed
  * into the `outputfn` for processing.  This function will put the `file`
- * stream into unbuffered mode.  The `pulsefn` will be invoked every second if
- * there is no input or output.
+ * stream into unbuffered mode.  If `file` is a tty, it will also have echo
+ * disabled for the duration; any echo will come from the process' side.  The
+ * `pulsefn` will be invoked every second if there is no input or output.
  */
 static int
 porchlua_process_proxy(lua_State *L)
@@ -456,8 +462,15 @@ porchlua_process_proxy(lua_State *L)
 	}
 
 	if (tcgetattr(infd, &oterm) == 0) {
+		/*
+		 * The process' terminal is responsible for echoing input back
+		 * to us, so that we respect, e.g., password prompts that would
+		 * disable echo.  Echoing locally would double it up.  Likewise,
+		 * CR is passed through as-is for the process' tty to deal with.
+		 */
 		term = oterm;
-		term.c_lflag &= ~(ICANON | ISIG);
+		term.c_iflag &= ~ICRNL;
+		term.c_lflag &= ~(ICANON | ISIG | ECHO);
 
 		if (tcsetattr(infd, TCSANOW, &term) != 0) {
 			serrno = errno;
@@ -492,7 +505,11 @@ porchlua_process_proxy(lua_State *L)
 			assert(has_pulse);
 
 			lua_pushvalue(L, 5);
-			lua_call(L, 0, 1);
+			if (lua_pcall(L, 0, 1, 0) != LUA_OK) {
+				ret = -1;
+				goto out;
+			}
+
 			bailed = !lua_toboolean(L, -1);
 			lua_pop(L, 1);
 
@@ -505,7 +522,7 @@ porchlua_process_proxy(lua_State *L)
 		if ((pfd[0].revents & POLLIN) != 0) {
 			ret = porchlua_process_proxy_read(L, outfd, 3, &eof);
 
-			if (ret > 0)
+			if (ret != 0)
 				goto out;
 
 			if (eof) {
@@ -521,7 +538,7 @@ porchlua_process_proxy(lua_State *L)
 
 		if ((pfd[1].revents & POLLIN) != 0) {
 			ret = porchlua_process_proxy_read(L, infd, 4, &eof);
-			if (ret > 0)
+			if (ret != 0)
 				goto out;
 
 			if (eof)
@@ -533,7 +550,10 @@ porchlua_process_proxy(lua_State *L)
 			 */
 			lua_pushvalue(L, 4);
 			lua_pushnil(L);
-			lua_call(L, 1, 0);
+			if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
+				ret = -1;
+				goto out;
+			}
 		}
 	}
 
@@ -548,6 +568,10 @@ out:
 	if (restore)
 		(void)tcsetattr(infd, TCSANOW, &oterm);
 	close(infd);
+
+	/* One of the callbacks raised an error, now we can let it go. */
+	if (ret == -1)
+		return (lua_error(L));
 	return (ret);
 }
 
