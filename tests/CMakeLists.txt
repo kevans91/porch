@@ -28,6 +28,7 @@ target_include_directories(sigcheck PRIVATE ${CMAKE_SOURCE_DIR}/lib)
 add_custom_target(check-cli
 	COMMAND env PORCHBIN="${CMAKE_BINARY_DIR}/src/porch" PORCHLUA_PATH="${CMAKE_SOURCE_DIR}/share/lua" sh "${CMAKE_CURRENT_BINARY_DIR}/include_test.sh"
 	COMMAND env PORCHBIN="${CMAKE_BINARY_DIR}/src/porch" PORCHLUA_PATH="${CMAKE_SOURCE_DIR}/share/lua" sh "${CMAKE_CURRENT_BINARY_DIR}/basic_test.sh"
+	COMMAND env PORCHBIN="${CMAKE_BINARY_DIR}/src/porch" PORCHLUA_PATH="${CMAKE_SOURCE_DIR}/share/lua" sh "${CMAKE_CURRENT_BINARY_DIR}/porchgen_test.sh"
 	WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
 	DEPENDS check-setup echo_prompt openv porch printid sigcheck stopwatch)
 add_custom_target(check-lib
@@ -39,6 +40,7 @@ add_custom_target(check-lib
 # to confirm that the installation is sane.
 add_custom_target(check-install
 	COMMAND sh "${CMAKE_CURRENT_BINARY_DIR}/basic_test.sh"
+	COMMAND sh "${CMAKE_CURRENT_BINARY_DIR}/porchgen_test.sh"
 	COMMAND env LUA_VERSION_MAJOR="${LUA_VERSION_MAJOR}" LUA_VERSION_MINOR="${LUA_VERSION_MINOR}" sh "${CMAKE_CURRENT_BINARY_DIR}/lua_test.sh"
 	WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
 	DEPENDS check-setup)
