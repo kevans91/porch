@@ -3,7 +3,7 @@
 .\"
 .\" SPDX-License-Identifier: BSD-2-Clause
 .\"
-.Dd December 21, 2024
+.Dd November 27, 2026
 .Dt PORCHGEN 1
 .Os
 .Sh NAME
@@ -18,7 +18,7 @@ The
 .Nm
 utility generates an
 .Xr orch 5
-sxript based on user interaction with the spawned command.
+script based on user interaction with the spawned command.
 .Pp
 The following options are available for
 .Nm :
@@ -44,23 +44,122 @@ to match the
 passed in.
 Output from the command is sent immediately to the user as it comes in, and
 internally recorded.
-When a line comes in from the user,
+Input from the user is passed along to the
+.Ar command
+as it is typed.
+.Pp
+Just before the first character of a line of input is passed along,
 .Nm
 records a
 .Fn match
-block from the last line of output recorded, and adds up to two previous lines
-of output in commented out
+block from the last line of output recorded, and adds up to three previous
+lines of output in commented out
 .Fn match
 blocks for context that might have been necessary.
 A
 .Fn write
-statement is then issued for the line received before it is passed along to the
-.Ar command .
+statement is then issued for the line once it is complete.
+Any output that arrives while the line is being typed, such as a completion
+from a line editor, is left for the next
+.Fn match
+block, since it may have been provoked by the input.
+.Pp
+Control characters are recorded in
+.Fn write
+statements in the
+.Dq ^X
+form, and the
+.Fn write
+statement is issued at once, with anything else that arrived alongside the
+control character, rather than waiting for the line to be completed.
+Any
+.Dq ^
+or
+.Dq \e
+that is typed is escaped, so that it will be written as-is when the script is
+run.
 .Pp
 Execution continues and blocks are emitted until either stdout of the command or
 stdin of
 .Nm
 reach EOF.
+.Ss Terminal Handling
+Unlike
+.Xr porch 1 ,
+.Nm
+leaves echo enabled on the
+.Ar command Ns 's
+terminal, so that input is echoed back as it would normally be, and is not
+echoed when the
+.Ar command
+disables echo for, e.g., a password prompt.
+Echo and other input processing are disabled on the terminal that
+.Nm
+was started from for the duration, so characters such as
+.Dq ^C ,
+.Dq ^S ,
+and
+.Dq ^V
+are passed along to the
+.Ar command
+as input rather than acted on locally.
+.Pp
+Input that is echoed back is not recorded in
+.Fn match
+blocks, since
+.Xr porch 1
+disables echo by default.
+If the
+.Ar command Ns 's
+terminal is in raw mode, then the
+.Ar command
+is assumed to be echoing input itself, as a shell or
+.Xr ssh 1
+would, and that echo is not recorded either.
+.Pp
+The
+.Ar command
+is started with the window size of the terminal that
+.Nm
+was started from, and its window size is kept in sync as that terminal is
+resized.
+Size changes are recorded as
+.Fn size
+calls queued with
+.Fn enqueue ,
+with any consecutive changes collapsed into the last one, so that the
+.Ar command
+sees the same changes at the same points when the script is run.
+.Ss Signals
+If
+.Nm
+receives a
+.Dv SIGHUP ,
+.Dv SIGINT ,
+.Dv SIGQUIT ,
+or
+.Dv SIGTERM
+that it is not ignoring, then it forwards the signal to the foreground process
+group of the
+.Ar command Ns 's
+terminal and records a
+.Fn signal
+statement for it.
+.Nm
+then continues until the
+.Ar command
+exits, at which point it records an
+.Fn eof
+statement.
+If another such signal is received in the meantime,
+.Nm
+stops immediately.
+Note that a
+.Dq ^C
+typed by the user is input to the
+.Ar command ,
+not a signal to
+.Nm .
 .Sh EXIT STATUS
 The
 .Nm
@@ -70,9 +169,18 @@ EOF on the
 stdout is considered an error if the process was signalled or exited with a
 non-zero exit code.
 EOF on stdin is currently always considered an error.
+.Pp
+If
+.Nm
+was interrupted by one of the signals described in
+.Sx Signals ,
+then it terminates itself with that signal once the
+.Ar scriptfile
+has been written out.
 .Sh SEE ALSO
 .Xr expect 1 ,
 .Xr porch 1 ,
+.Xr ssh 1 ,
 .Xr pts 4 ,
 .Xr orch 5
 .Sh AUTHORS
