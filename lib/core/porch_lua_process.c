@@ -392,6 +392,13 @@ retry:
 	readsz = read(fd, buf, sizeof(buf));
 	if (readsz == -1 && errno == EINTR)
 		goto retry;
+
+	/*
+	 * As in porchlua_process_read(), some platforms (e.g., Linux) return
+	 * -1 + EIO rather than 0 once the other side of a tty has gone away.
+	 */
+	if (readsz == -1 && errno == EIO)
+		readsz = 0;
 	if (readsz == -1) {
 		int serrno = errno;
 
@@ -827,7 +834,12 @@ porchlua_process_proxy(lua_State *L)
 			continue;
 		}
 
-		if ((pfd[0].revents & POLLIN) != 0) {
+		/*
+		 * Some platforms (e.g., Linux) only report POLLHUP once the
+		 * other side of a tty has gone away, without POLLIN, so we need
+		 * to read on either to notice.
+		 */
+		if ((pfd[0].revents & (POLLIN | POLLHUP)) != 0) {
 			ret = porchlua_process_proxy_read(L, outfd, 3, &eof);
 
 			if (ret != 0)
@@ -844,7 +856,7 @@ porchlua_process_proxy(lua_State *L)
 			}
 		}
 
-		if ((pfd[1].revents & POLLIN) != 0) {
+		if ((pfd[1].revents & (POLLIN | POLLHUP)) != 0) {
 			ret = porchlua_process_proxy_read(L, infd, 4, &ineof);
 			if (ret != 0)
 				goto out;
