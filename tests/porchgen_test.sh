@@ -414,7 +414,8 @@ match "> "
 write "da${tab}\r"
 
 --[[ CONTEXT
-match "te got:date "
+match "te "
+match "got:date "
 ]]
 match "> "
 write "^D"

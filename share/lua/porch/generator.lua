@@ -71,6 +71,7 @@ end
 -- echo of what we wrote, then we assume that echo is disabled and stop looking.
 local function strip_echo(str)
 	local pos = 1
+	local ended = false
 
 	while #pending_echo > 0 and pos <= #str do
 		local chr = pending_echo:sub(1, 1)
@@ -79,6 +80,9 @@ local function strip_echo(str)
 
 		if chr == "\r" or chr == "\n" then
 			echoed = str:match("^\r*\n", pos) or str:match("^\r+", pos)
+			if echoed then
+				ended = true
+			end
 		elseif isprint(val) then
 			if str:sub(pos, pos) == chr then
 				echoed = chr
@@ -101,6 +105,12 @@ local function strip_echo(str)
 
 		pos = pos + #echoed
 		pending_echo = pending_echo:sub(2)
+	end
+
+	-- The echo of a line ending still ends whatever the process sent before
+	-- it, so leave one behind to keep that from running into what follows.
+	if ended then
+		return "\n" .. str:sub(pos)
 	end
 
 	return str:sub(pos)
