@@ -364,9 +364,24 @@ static const luaL_Reg porchlua_term[] = {
 	{ NULL, NULL },
 };
 
+static int
+porchlua_term_gc(lua_State *L)
+{
+	struct porch_term *self;
+
+	/*
+	 * The process is still around, since we kept it alive; make sure that
+	 * it doesn't keep pointing to us.
+	 */
+	self = luaL_checkudata(L, 1, ORCHLUA_TERMHANDLE);
+	if (self->proc->term == self)
+		self->proc->term = NULL;
+	return (0);
+}
+
 static const luaL_Reg porchlua_term_meta[] = {
 	{ "__index", NULL },	/* Set during registratino */
-	/* Nothing to __gc / __close just yet. */
+	{ "__gc", porchlua_term_gc },
 	{ NULL, NULL },
 };
 

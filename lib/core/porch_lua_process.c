@@ -1565,7 +1565,15 @@ porchlua_process_term(lua_State *L)
 		return (2);
 	}
 
-	return (porchlua_tty_alloc(L, self, &self->term));
+	(void)porchlua_tty_alloc(L, self, &self->term);
+
+	/*
+	 * The term works through the process, so it needs to keep the process
+	 * from being collected for as long as it's around.
+	 */
+	lua_pushvalue(L, 1);
+	lua_setuservalue(L, -2);
+	return (1);
 }
 
 static int
