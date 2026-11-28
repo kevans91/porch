@@ -620,9 +620,9 @@ porchlua_process_proxy_forward(struct porch_process *self, int signo)
  * `file` will be passed into the `inputfn` for processing, and lines read from
  * the process will be passed into the `outputfn` for processing.  This function
  * will put the `file` stream into unbuffered mode.  If `file` is a tty, it will
- * also have echo disabled for the duration; any echo will come from the
- * process' side.  The `pulsefn` will be invoked every second if there is no
- * input or output.
+ * also have echo and other local input processing disabled for the duration;
+ * any echo will come from the process' side.  The `pulsefn` will be invoked
+ * every second if there is no input or output.
  *
  * If `file` is a tty, then the process' window size will also be kept in sync
  * with it.  The `resizefn`, if specified, will be invoked with the new width
@@ -700,11 +700,21 @@ porchlua_process_proxy(lua_State *L)
 		 * The process' terminal is responsible for echoing input back
 		 * to us, so that we respect, e.g., password prompts that would
 		 * disable echo.  Echoing locally would double it up.  Likewise,
-		 * CR is passed through as-is for the process' tty to deal with.
+		 * CR is passed through as-is for the process' tty to deal with,
+		 * as are the flow control and IEXTEN characters (e.g., ^S, ^Q,
+		 * ^V) that would otherwise be consumed here.
 		 */
 		term = oterm;
-		term.c_iflag &= ~ICRNL;
-		term.c_lflag &= ~(ICANON | ISIG | ECHO);
+		term.c_iflag &= ~(ICRNL | IXON);
+		term.c_lflag &= ~(ICANON | ISIG | ECHO | IEXTEN);
+
+		/*
+		 * We poll(2) before reading, so input should be ready as soon
+		 * as there's any at all, regardless of what VMIN and VTIME were
+		 * left as in canonical mode.
+		 */
+		term.c_cc[VMIN] = 1;
+		term.c_cc[VTIME] = 0;
 
 		if (tcsetattr(infd, TCSANOW, &term) != 0) {
 			serrno = errno;
