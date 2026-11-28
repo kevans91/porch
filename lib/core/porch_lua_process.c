@@ -1036,9 +1036,14 @@ porchlua_process_read(lua_State *L)
 
 				self->eof = true;
 
-				assert(self->termctl >= 0);
-				close(self->termctl);
-				self->termctl = -1;
+				/*
+				 * Leave the pty open until we're closed;
+				 * the process may still be running, e.g.,
+				 * GNU cat(1) closes all of its descriptors
+				 * on its way out.  Closing our side now
+				 * would hang up its session and kill it
+				 * with a SIGHUP before it gets there.
+				 */
 
 				if (!self->draining &&
 				    porchlua_process_killed(self, &signo, false) &&
