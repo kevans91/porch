@@ -205,7 +205,9 @@ porchlua_term_update_cc(lua_State *L, struct termios *term)
 static int
 porchlua_term_update(lua_State *L)
 {
-	const char *fields[] = { "iflag", "oflag", "lflag", "cc", NULL };
+	const char *fields[] = {
+		"iflag", "oflag", "cflag", "lflag", "cc", NULL
+	};
 	struct porch_term *self;
 	const char **fieldp, *field;
 	struct termios updated;
