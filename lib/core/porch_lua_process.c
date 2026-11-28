@@ -616,10 +616,11 @@ porchlua_process_proxy_forward(struct porch_process *self, int signo)
 
 /*
  * proxy(file, outputfn, inputfn[, pulsefn[, signalfn[, resizefn]]]) -- signal
- * that we're proxy'ing the `file` stream into the process.  Lines read from
- * `file` will be passed into the `inputfn` for processing, and lines read from
- * the process will be passed into the `outputfn` for processing.  This function
- * will put the `file` stream into unbuffered mode.  If `file` is a tty, it will
+ * that we're proxy'ing the `file` stream into the process.  Input read from
+ * `file` will be passed into the `inputfn` for processing as it arrives, and
+ * output read from the process will be passed into the `outputfn` likewise.
+ * `file` is read through its descriptor rather than the stream, so anything
+ * already buffered in the stream won't be seen.  If `file` is a tty, it will
  * also have echo and other local input processing disabled for the duration;
  * any echo will come from the process' side.  The `pulsefn` will be invoked
  * every second if there is no input or output.  However proxying ends, short of
