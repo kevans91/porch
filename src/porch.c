@@ -16,9 +16,20 @@
 #define	__dead2	__attribute__((noreturn))
 #endif
 
-static const char *porch_shortopts = "f:i:hV";
-static const char *porchgen_shortopts = "f:hV";
-static const char *rporch_shortopts = "e:f:i:hV";
+/*
+ * glibc's getopt(3) will permute argv by default, so it would take options
+ * meant for the command (e.g., the -c in `porchgen -f x sh -c ...`) as ours.
+ * A leading '+' asks it to stop at the first non-option, as POSIX specifies.
+ */
+#ifdef __GLIBC__
+#define	SHORTOPTS(opts)	"+" opts
+#else
+#define	SHORTOPTS(opts)	opts
+#endif
+
+static const char *porch_shortopts = SHORTOPTS("f:i:hV");
+static const char *porchgen_shortopts = SHORTOPTS("f:hV");
+static const char *rporch_shortopts = SHORTOPTS("e:f:i:hV");
 
 enum porch_mode porch_mode = PMODE_LOCAL;
 const char *porch_rsh;
