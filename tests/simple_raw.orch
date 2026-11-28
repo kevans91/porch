@@ -22,3 +22,8 @@ match "Hello$"
 -- Finally, test escaping
 write "Hello\\^D\r"
 match "Hello^D\r"
+
+-- An escaped backslash shouldn't affect what comes after it, so this should
+-- flush Hello\ out just like above.
+write "Hello\\\\^D"
+match "Hello\\$"

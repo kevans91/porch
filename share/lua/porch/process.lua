@@ -412,7 +412,6 @@ end
 function Process:write(data, cfg)
 	if not self.is_raw then
 		-- Convert ^[A-Z] -> cntrl sequence
-		local quoted = false
 		for i = 1, #data do
 			if i > #data then
 				break
@@ -420,10 +419,9 @@ function Process:write(data, cfg)
 
 			local ch = data:sub(i, i)
 
-			if quoted then
-				quoted = false
-			elseif ch == "\\" then
-				quoted = true
+			if ch == "\\" then
+				-- Dropping the backslash shifts the escaped character
+				-- into this position, so we'll step right past it.
 				data = data:sub(1, i - 1) .. data:sub(i + 1)
 			elseif ch == "^" then
 				if i == #data then
