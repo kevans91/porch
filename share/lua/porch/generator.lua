@@ -185,7 +185,7 @@ local function input_line(write_line, terminate)
 end
 
 local function input(str)
-	local clear_inbuf = false
+	local control = false
 
 	if str then
 		for i = 1, #str do
@@ -199,13 +199,8 @@ local function input(str)
 			elseif isprint(val) then
 				inbuf = inbuf .. chr
 			else
-				-- If we receive a control character, dump output
-				-- immediately in case the control character would
-				-- result in output.
 				inbuf = inbuf .. "^" .. string.char(0x40 + val)
-
-				input_line(inbuf, false)
-				clear_inbuf = true
+				control = true
 			end
 		end
 	end
@@ -218,6 +213,15 @@ local function input(str)
 		inbuf = inbuf:sub(#write_line + 1)
 
 		input_line(write_line, true)
+	end
+
+	-- A control character may get a response without the line being
+	-- finished (e.g., ^C), so send whatever's left along now instead of
+	-- waiting for the rest of it.  Anything that came in with it stays
+	-- together so that, e.g., an escape sequence doesn't get split up.
+	if control and #inbuf > 0 then
+		input_line(inbuf, false)
+		inbuf = ""
 	end
 
 	if not str then
@@ -249,9 +253,6 @@ local function input(str)
 	end
 
 	assert(process:write(str))
-	if clear_inbuf then
-		inbuf = ""
-	end
 end
 
 -- A signal was forwarded to the process; record it so that the script ends the
