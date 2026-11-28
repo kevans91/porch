@@ -192,7 +192,11 @@ local function input(str)
 			local chr = str:sub(i, i)
 			local val = chr:byte(1)
 
-			if isprint(val) then
+			if chr == "^" or chr == "\\" then
+				-- write() would interpret these when the script is
+				-- replayed, so they need to be escaped.
+				inbuf = inbuf .. "\\" .. chr
+			elseif isprint(val) then
 				inbuf = inbuf .. chr
 			else
 				-- If we receive a control character, dump output
@@ -244,7 +248,7 @@ local function input(str)
 		pending_echo = ""
 	end
 
-	process:write(str)
+	assert(process:write(str))
 	if clear_inbuf then
 		inbuf = ""
 	end
@@ -297,6 +301,9 @@ function generator.generate_script(scriptfile, config)
 	end
 
 	process = direct.spawn(table.unpack(config.command))
+
+	-- What the user types should reach the process exactly as it was typed.
+	assert(process:raw(true))
 
 	-- Unlike with porch(1), we don't want to disable ECHO by default.
 	local term = process.term
