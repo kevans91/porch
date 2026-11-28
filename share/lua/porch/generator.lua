@@ -15,6 +15,7 @@ local outbuf = ""
 local pending_echo = ""
 local pending_size
 local process
+local exited = false
 local scriptf
 local signaled = false
 
@@ -119,6 +120,7 @@ end
 local function output(str)
 	if not str then
 		-- EOF
+		exited = true
 		return
 	end
 
@@ -254,9 +256,10 @@ local function input(str)
 
 		flush_size()
 
-		-- If we got here because of a signal that we forwarded, then
-		-- the script should expect the process to go away, too.
-		if signaled then
+		-- If the process went away after a signal that we forwarded,
+		-- then the script should expect it to go away, too.  We may
+		-- also have stopped without it, e.g., on a second signal.
+		if signaled and exited then
 			scriptf:write("eof()\n")
 		end
 		return

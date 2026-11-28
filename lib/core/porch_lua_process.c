@@ -622,7 +622,8 @@ porchlua_process_proxy_forward(struct porch_process *self, int signo)
  * will put the `file` stream into unbuffered mode.  If `file` is a tty, it will
  * also have echo and other local input processing disabled for the duration;
  * any echo will come from the process' side.  The `pulsefn` will be invoked
- * every second if there is no input or output.
+ * every second if there is no input or output.  However proxying ends, short of
+ * an error, the `inputfn` will be called with nil once to let it wrap up.
  *
  * If `file` is a tty, then the process' window size will also be kept in sync
  * with it.  The `resizefn`, if specified, will be invoked with the new width
@@ -648,9 +649,9 @@ porchlua_process_proxy(lua_State *L)
 	struct termios oterm, term;
 	int forwarded, infd, outfd, ready, ret, serrno, timeout, winches;
 	bool caught[PROXY_NSIGNALS];
-	bool bailed, eof, has_pulse, has_resizefn, has_signalfn, restore;
+	bool bailed, eof, has_pulse, has_resizefn, has_signalfn, ineof, restore;
 
-	bailed = eof = restore = false;
+	bailed = eof = ineof = restore = false;
 	forwarded = winches = 0;
 	self = luaL_checkudata(L, 1, ORCHLUA_PROCESSHANDLE);
 	p = (luaL_Stream *)luaL_checkudata(L, 2, LUA_FILEHANDLE);
@@ -843,23 +844,25 @@ porchlua_process_proxy(lua_State *L)
 		}
 
 		if ((pfd[1].revents & POLLIN) != 0) {
-			ret = porchlua_process_proxy_read(L, infd, 4, &eof);
+			ret = porchlua_process_proxy_read(L, infd, 4, &ineof);
 			if (ret != 0)
 				goto out;
 
-			if (eof)
-				bailed = true;
-		} else if (eof) {
-			/*
-			 * Signal EOF to the input function if we didn't have
-			 * any input, so that it can wrap up the script.
-			 */
-			lua_pushvalue(L, 4);
-			lua_pushnil(L);
-			if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
-				ret = -1;
-				goto out;
-			}
+			if (ineof)
+				eof = bailed = true;
+		}
+	}
+
+	/*
+	 * Signal EOF to the input function if it hasn't seen it already,
+	 * however we stopped, so that it can wrap up the script.
+	 */
+	if (!ineof) {
+		lua_pushvalue(L, 4);
+		lua_pushnil(L);
+		if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
+			ret = -1;
+			goto out;
 		}
 	}
 
