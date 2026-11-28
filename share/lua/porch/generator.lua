@@ -173,15 +173,22 @@ function flush_size()
 end
 
 local function input_line(write_line, terminate)
-	flush_size()
-	dump_matches()
-
 	scriptf:write("write \"")
 	scriptf:write(escape_arg(write_line:match("[^\r\n]*")))
 	if terminate then
 		scriptf:write("\\r")
 	end
 	scriptf:write("\"\n\n")
+end
+
+-- Record what the process has sent so far before the first of a new line of
+-- input goes out to it.  Anything after that may be a response to what's being
+-- typed (an echo, a line editor completing a word or redrawing typeahead), so
+-- it has to come after the write() in the script, or the script would wait on
+-- output that it hasn't provoked yet.
+local function start_line()
+	flush_size()
+	dump_matches()
 end
 
 local function input(str)
@@ -191,6 +198,10 @@ local function input(str)
 		for i = 1, #str do
 			local chr = str:sub(i, i)
 			local val = chr:byte(1)
+
+			if #inbuf == 0 then
+				start_line()
+			end
 
 			if chr == "^" or chr == "\\" then
 				-- write() would interpret these when the script is
@@ -287,6 +298,13 @@ local function signal(signo)
 end
 
 local function resize(width, height)
+	-- Anything already typed went to the process before the resize did, and
+	-- we won't record the rest of the line until it's done.
+	if #inbuf > 0 then
+		input_line(inbuf, false)
+		inbuf = ""
+	end
+
 	pending_size = {
 		width = width,
 		height = height,
