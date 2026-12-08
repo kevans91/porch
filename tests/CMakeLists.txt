@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 
-file(GLOB test_files
+file(GLOB test_files CONFIGURE_DEPENDS
 	${CMAKE_CURRENT_SOURCE_DIR}/my_cat
 	${CMAKE_CURRENT_SOURCE_DIR}/*.lua
 	${CMAKE_CURRENT_SOURCE_DIR}/*.orch
@@ -34,7 +34,7 @@ add_custom_target(check-cli
 add_custom_target(check-lib
 	COMMAND env PORCHLIB_PATH="${CMAKE_BINARY_DIR}/lib" PORCHLUA_PATH="${CMAKE_SOURCE_DIR}/share/lua" LUA_VERSION_MAJOR="${LUA_VERSION_MAJOR}" LUA_VERSION_MINOR="${LUA_VERSION_MINOR}" sh "${CMAKE_CURRENT_BINARY_DIR}/lua_test.sh"
 	WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
-	DEPENDS check-setup echo_prompt stopwatch)
+	DEPENDS check-setup core echo_prompt stopwatch)
 
 # check-install does both of the above, but only against an installed porch(1)
 # to confirm that the installation is sane.
