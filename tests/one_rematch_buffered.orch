@@ -1,0 +1,28 @@
+--
+-- Copyright (c) 2026 Kyle Evans <kevans@FreeBSD.org>
+--
+-- SPDX-License-Identifier: BSD-2-Clause
+--
+
+timeout(1)
+
+local count = 0
+
+-- Everything we need is in the buffer at once; each pass should pick up where
+-- the last match left off.
+write "a b c done\r"
+one(function()
+	match "[abc] " {
+		callback = function()
+			count = count + 1
+			rematch()
+		end
+	}
+	match "done"
+end)
+
+enqueue(function()
+	if count ~= 3 then
+		exit(1)
+	end
+end)

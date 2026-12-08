@@ -1,0 +1,36 @@
+--
+-- Copyright (c) 2026 Kyle Evans <kevans@FreeBSD.org>
+--
+-- SPDX-License-Identifier: BSD-2-Clause
+--
+
+timeout(1)
+
+local pings = 0
+
+-- What we write to cat(1) should come straight back to us.  Each ping should
+-- send another one until we've seen three, then a pong to end the loop.  The
+-- write queued by the callback must happen before the block is processed
+-- again, or we'll time out.
+write "ping\r"
+one(function()
+	match "ping" {
+		callback = function()
+			pings = pings + 1
+			if pings < 3 then
+				write "ping\r"
+			else
+				write "pong\r"
+			end
+
+			rematch()
+		end
+	}
+	match "pong"
+end)
+
+enqueue(function()
+	if pings ~= 3 then
+		exit(1)
+	end
+end)

@@ -218,6 +218,21 @@ function MatchContext:process_one()
 	local start = core.time()
 	local matched
 
+	-- Callbacks and the fail handler for this block may call rematch() to have
+	-- the block processed again once they're done.
+	local prev_one = current_ctx.active_one
+	current_ctx.active_one = self
+	self.rematch = false
+
+	-- A fail handler may only rematch() at EOF if it replaced the process,
+	-- e.g., to reconnect.  Otherwise, there's no more output coming, so we
+	-- would just fail the same way again, forever.
+	if self.eof_process == current_process then
+		error("rematch() may not be used at EOF without spawning a new " ..
+		    "process")
+	end
+	self.eof_process = nil
+
 	local function match_any()
 		local elapsed_now = core.time() - start
 		for _, action in ipairs(ctx_actions) do
@@ -251,11 +266,13 @@ function MatchContext:process_one()
 		buffer:refill(match_any, tlo - elapsed)
 	end
 
+	local action = self.action
+	local handled = matched
+	local contents, reason
+
 	if not matched then
-		local action = self.action
-		local contents = buffer:contents()
-		local reason = buffer.eof and "eof" or "timeout"
-		local handled = false
+		contents = buffer:contents()
+		reason = buffer.eof and "eof" or "timeout"
 
 		-- The one() block may handle the failure itself, or return false
 		-- to pass it on to the fail handler.  Anything that it queued up
@@ -279,12 +296,30 @@ function MatchContext:process_one()
 				current_ctx.match_ctx = fail_ctx
 			end
 		end
+	end
 
-		if not handled and
-		    not current_ctx:fail(action, contents, reason) then
+	-- We're done with anything that may rematch() this block; in particular,
+	-- the global fail handler isn't one of them.
+	current_ctx.active_one = prev_one
+
+	if not handled then
+		if self.rematch then
+			error("rematch() may not be used when passing a failure " ..
+			    "on to the fail handler")
+		end
+
+		if not current_ctx:fail(action, contents, reason) then
 			self.errors = true
 			return false
 		end
+	elseif self.rematch and reason == "eof" then
+		self.eof_process = current_process
+	end
+
+	-- Leaving the block on the stack will process it again after anything
+	-- that the callback queued up, which will be on top of it.
+	if self.rematch then
+		return false
 	end
 
 	return true
@@ -352,6 +387,7 @@ function script_ctx:reset()
 
 	self.match_ctx_stack:clear()
 	self.match_ctx = nil
+	self.active_one = nil
 	self._state = CTX_QUEUE
 	self.timeout = actions.default_timeout
 end
@@ -465,6 +501,17 @@ function scripter.env.size(w, h)
 	local current_process = current_ctx.process
 
 	return current_process.term:size(w, h)
+end
+
+function scripter.env.rematch()
+	local one_ctx = current_ctx.active_one
+
+	if not one_ctx then
+		error("rematch() may only be called from a one() block's callback " ..
+		    "or fail handler")
+	end
+
+	one_ctx.rematch = true
 end
 
 function scripter.env.timeout(val)

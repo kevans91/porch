@@ -1,0 +1,35 @@
+--
+-- Copyright (c) 2026 Kyle Evans <kevans@FreeBSD.org>
+--
+-- SPDX-License-Identifier: BSD-2-Clause
+--
+
+timeout(1)
+
+fail(function()
+	exit(1)
+end)
+
+local retries = 0
+
+-- The first pass should time out, and the fail handler should be able to nudge
+-- the process and try again.
+one(function()
+	match "Hello"
+end) {
+	fail = function(_, _, reason)
+		if reason ~= "timeout" or retries > 0 then
+			exit(1)
+		end
+
+		retries = retries + 1
+		write "Hello\r"
+		return rematch()
+	end,
+}
+
+enqueue(function()
+	if retries ~= 1 then
+		exit(1)
+	end
+end)

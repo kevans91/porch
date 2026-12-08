@@ -1,0 +1,17 @@
+--
+-- Copyright (c) 2026 Kyle Evans <kevans@FreeBSD.org>
+--
+-- SPDX-License-Identifier: BSD-2-Clause
+--
+
+-- No more output is coming at EOF, so a fail handler that tries again with the
+-- same process would just fail again forever.
+timeout(3)
+spawn("sh", "-c", "echo Hello")
+one(function()
+	match "Goodbye"
+end) {
+	fail = function()
+		rematch()
+	end,
+}

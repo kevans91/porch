@@ -1,0 +1,31 @@
+--
+-- Copyright (c) 2026 Kyle Evans <kevans@FreeBSD.org>
+--
+-- SPDX-License-Identifier: BSD-2-Clause
+--
+
+-- A fail handler that reconnects may try again at EOF, though.
+timeout(3)
+spawn("sh", "-c", "echo Hello")
+
+local spawned = false
+
+one(function()
+	match "Goodbye"
+end) {
+	fail = function(_, _, reason)
+		if reason ~= "eof" or spawned then
+			exit(1)
+		end
+
+		spawned = true
+		spawn("sh", "-c", "echo Goodbye")
+		rematch()
+	end,
+}
+
+enqueue(function()
+	if not spawned then
+		exit(1)
+	end
+end)

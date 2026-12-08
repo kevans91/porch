@@ -334,6 +334,34 @@ This is done implicitly when a
 block is first encountered.
 .Pp
 This directive is enqueued, not processed immediately.
+.It Fn rematch
+Process the current
+.Fn one
+block again, once anything queued by the current callback has completed.
+This may only be called from a
+.Va callback
+of one of the
+.Fn match
+blocks within a
+.Fn one
+block, or from the
+.Fn one
+block's
+.Va fail
+handler.
+.Fn rematch
+does not return early from the callback, so anything after it in the callback
+will still be executed.
+Use
+.Ql return rematch()
+to return from the callback at the same time; in a
+.Va fail
+handler, this still counts as handling the failure.
+See
+.Sx One Blocks
+for more information.
+.Pp
+This directive is processed immediately.
 .It Fn setgroups "group1" "..."
 This calls
 .Xr setgroups 2
@@ -888,6 +916,53 @@ matching just like a
 block's
 .Va callback .
 .El
+.Pp
+A
+.Fn one
+block may be processed repeatedly by calling
+.Fn rematch
+from one of its
+.Fn match
+block callbacks or from its
+.Va fail
+handler.
+Once anything that the callback queued has completed, the block will wait for
+any of its
+.Fn match
+blocks to match again, with their timeouts reset.
+This is useful for responding to prompts that may appear any number of times or
+in any order, e.g.:
+.Bd -literal -offset indent
+one(function()
+	match "Password:" {
+		callback = function()
+			write "hunter2\er"
+			rematch()
+		end
+	}
+	match "%(yes/no%)%?" {
+		callback = function()
+			write "yes\er"
+			rematch()
+		end
+	}
+	match "%$ "
+end)
+.Ed
+.Pp
+The
+.Va fail
+handler must not call
+.Fn rematch
+if it returns
+.Dv false .
+If the reason for the failure is
+.Dq eof ,
+then no more output will arrive from the process, so the
+.Va fail
+handler may only call
+.Fn rematch
+if it also spawns a new process, e.g., to reconnect.
 .Sh EXAMPLES
 This listing demonstrates the basic features:
 .Bd -literal -offset indent
