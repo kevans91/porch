@@ -554,7 +554,7 @@ function Process:match(action)
 		local reason = buffer.eof and "eof" or "timeout"
 
 		if not self.ctx:fail(action, buffer:contents(), reason) then
-			return false
+			return false, reason
 		end
 
 		return true

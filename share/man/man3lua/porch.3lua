@@ -193,6 +193,14 @@ The same object is passed to any
 .Va callback
 specified in
 .Fa pattern .
+On failure, returns false and either
+.Dq timeout
+or
+.Dq eof
+to indicate whether the timeout elapsed or the process closed its side of the
+terminal before
+.Fa pattern
+matched.
 .It Dv process:eof(timeout)
 The
 .Dv eof

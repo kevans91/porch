@@ -19,9 +19,16 @@ local direct_ctx = context:new()
 function direct_ctx.execute(_, callback)
 	callback()
 end
-function direct_ctx:fail(_, contents)
+function direct_ctx:fail(action, contents, reason)
 	if self.fail_handler then
-		self.fail_handler(contents)
+		local diaginfo
+
+		if action.diagnostics then
+			diaginfo = action:diagnostics()
+		end
+
+		-- Same arguments as a script's fail handler.
+		self.fail_handler(contents, diaginfo, reason)
 	end
 	return false
 end
