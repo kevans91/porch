@@ -551,7 +551,9 @@ function Process:match(action)
 	local result = buffer:match(action)
 
 	if not result then
-		if not self.ctx:fail(action, buffer:contents()) then
+		local reason = buffer.eof and "eof" or "timeout"
+
+		if not self.ctx:fail(action, buffer:contents(), reason) then
 			return false
 		end
 

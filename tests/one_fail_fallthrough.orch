@@ -1,0 +1,37 @@
+--
+-- Copyright (c) 2026 Kyle Evans <kevans@FreeBSD.org>
+--
+-- SPDX-License-Identifier: BSD-2-Clause
+--
+
+timeout(1)
+
+local block_reason, global_reason
+
+-- Returning false from the one() block's fail handler should pass the failure
+-- on to the global fail handler, which also gets the reason.
+fail(function(_, _, reason)
+	global_reason = reason
+end)
+
+write "Hello\r"
+one(function()
+	match "Goodbye"
+end) {
+	fail = function(_, _, reason)
+		block_reason = reason
+
+		-- We're passing the failure on, so this shouldn't be processed.
+		enqueue(function()
+			exit(1)
+		end)
+
+		return false
+	end,
+}
+
+enqueue(function()
+	if block_reason ~= "timeout" or global_reason ~= "timeout" then
+		exit(1)
+	end
+end)

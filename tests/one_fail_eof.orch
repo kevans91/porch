@@ -1,0 +1,39 @@
+--
+-- Copyright (c) 2026 Kyle Evans <kevans@FreeBSD.org>
+--
+-- SPDX-License-Identifier: BSD-2-Clause
+--
+
+timeout(3)
+
+-- The one() block's fail handler takes precedence over the global one.
+fail(function()
+	exit(1)
+end)
+
+local seen, why, code, eof_code
+
+spawn("sh", "-c", "echo leftover; exit 3")
+one(function()
+	match "Goodbye"
+end) {
+	fail = function(contents, _, reason, status)
+		seen, why = contents, reason
+		code = status:status()
+	end,
+}
+
+-- The process has already been reaped, but eof() should still see how it
+-- exited.
+eof(nil, function(status)
+	eof_code = status:status()
+end)
+
+enqueue(function()
+	if why ~= "eof" or code ~= 3 or not seen:find("leftover") then
+		exit(1)
+	end
+	if eof_code ~= 3 then
+		exit(1)
+	end
+end)

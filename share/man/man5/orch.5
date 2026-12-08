@@ -205,8 +205,15 @@ Pass
 to reset the failure handler.
 The
 .Fa function
-will receive two arguments, the contents of the buffer and a diagnostic string
-if the action specifies one, to aide in debugging.
+will receive three arguments: the contents of the buffer, a diagnostic string
+if the action specifies one, to aide in debugging, and the reason for the
+failure.
+The reason is
+.Dq timeout
+if the timeout elapsed, or
+.Dq eof
+if the process closed its side of the terminal before the action could
+complete.
 By default,
 .Nm
 will exit with a status of 1 when a match block fails.
@@ -832,6 +839,55 @@ expired.
 That is, a match will not be granted if the matching output comes in after the
 timeout would have elapsed, even if we are still waiting on input for other
 blocks.
+.Pp
+Like
+.Fn match ,
+the
+.Fn one
+function returns an anonymous function that may be called with a table to
+describe the properties of the
+.Fn one
+block.
+The following properties are available:
+.Bl -tag -width indent
+.It Va fail
+Specifies a function to call if none of the
+.Fn match
+blocks match, in place of the
+.Fn fail
+handler.
+The function is passed the same arguments as the
+.Fn fail
+handler: the unmatched contents of the output buffer, a diagnostic string, and
+the reason for the failure.
+If the reason is
+.Dq eof ,
+then
+.Nm
+will wait for the process to terminate as
+.Fn eof
+does, using the default timeout at the time the
+.Fn one
+block was constructed, and will crash if the process was killed by a signal that
+was not sent with the
+.Fn signal
+function.
+The function is then also passed the wait status object described for
+.Fn eof
+as a fourth argument, or nil if the process did not terminate within the
+timeout.
+.Pp
+If the function returns
+.Dv false ,
+then the failure is passed on to the
+.Fn fail
+handler as usual, and anything that the function queued up is discarded.
+Otherwise, the failure is considered handled, and the function may do further
+matching just like a
+.Fn match
+block's
+.Va callback .
+.El
 .Sh EXAMPLES
 This listing demonstrates the basic features:
 .Bd -literal -offset indent

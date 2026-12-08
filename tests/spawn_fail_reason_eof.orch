@@ -1,0 +1,21 @@
+--
+-- Copyright (c) 2026 Kyle Evans <kevans@FreeBSD.org>
+--
+-- SPDX-License-Identifier: BSD-2-Clause
+--
+
+timeout(3)
+
+-- The fail handler should be told that the process went away.
+fail(function(_, _, reason)
+	if reason == "eof" then
+		exit(0)
+	end
+
+	exit(1)
+end)
+
+spawn("echo", "Hello")
+match "Goodbye"
+
+exit(1)

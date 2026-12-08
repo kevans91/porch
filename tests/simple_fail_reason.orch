@@ -1,0 +1,21 @@
+--
+-- Copyright (c) 2026 Kyle Evans <kevans@FreeBSD.org>
+--
+-- SPDX-License-Identifier: BSD-2-Clause
+--
+
+timeout(1)
+
+-- The fail handler should be told why the match failed.
+fail(function(_, _, reason)
+	if reason == "timeout" then
+		exit(0)
+	end
+
+	exit(1)
+end)
+
+write "Hello\r"
+match "Goodbye"
+
+exit(1)

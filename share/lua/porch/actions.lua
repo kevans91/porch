@@ -101,6 +101,24 @@ function MatchAction:matches(buffer)
 end
 
 actions.MatchAction = MatchAction
+
+-- Reap the process once we've observed EOF.  We usually observe EOF before the
+-- process can be reaped, and we don't want a process killed by a signal to go
+-- unnoticed, so it's an error if it was killed by a signal that we didn't send
+-- it.  The returned wait status may be nil if the process hasn't exited within
+-- the timeout.
+function actions.reap(current_process, timeout)
+	local is_eof, status = current_process:eof(timeout)
+	assert(is_eof)
+
+	if status and status:is_signaled() and
+	    status:status() ~= current_process.last_signal then
+		error(string.format("spawned process killed with signal '%d'",
+		    status:status()))
+	end
+
+	return status
+end
 actions.defined = {
 	cfg = {
 		need_process = true,
@@ -159,26 +177,18 @@ actions.defined = {
 			local failed = false
 
 			if not buffer:flush(action.timeout) then
-				if not ctx:fail(action, buffer:contents()) then
+				if not ctx:fail(action, buffer:contents(),
+				    "timeout") then
 					return false
 				end
 
 				failed = true
 			end
 
-			-- Reap the process even if we don't have a callback; we
-			-- usually observe EOF before the process can be reaped, and
-			-- we don't want a process killed by a signal to go unnoticed.
+			-- Reap the process even if we don't have a callback.
 			if not failed then
-				local is_eof, status = current_process:eof(action.timeout)
-				assert(is_eof)
-
-				if status and status:is_signaled() and
-				    status:status() ~= current_process.last_signal then
-					error(string.format(
-					    "spawned process killed with signal '%d'",
-					    status:status()))
-				end
+				local status = actions.reap(current_process,
+				    action.timeout)
 
 				if status and action.callback then
 					action.callback(status)

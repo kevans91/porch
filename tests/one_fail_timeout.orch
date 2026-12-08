@@ -1,0 +1,42 @@
+--
+-- Copyright (c) 2026 Kyle Evans <kevans@FreeBSD.org>
+--
+-- SPDX-License-Identifier: BSD-2-Clause
+--
+
+timeout(1)
+
+-- The one() block's fail handler takes precedence over the global one.
+fail(function()
+	exit(1)
+end)
+
+local seen, diag, why, there
+
+-- What we write to cat(1) should come straight back to us.
+write "Hello\r"
+one(function()
+	match "Goodbye"
+	match "Farewell"
+end) {
+	fail = function(contents, diaginfo, reason)
+		seen, diag, why = contents, diaginfo, reason
+
+		-- The handler may queue up more work, just like a match callback.
+		write "There\r"
+		match "There" {
+			callback = function()
+				there = true
+			end
+		}
+	end,
+}
+
+enqueue(function()
+	if why ~= "timeout" or not seen:find("Hello") or not there then
+		exit(1)
+	end
+	if not diag:find("'Goodbye|Farewell'", 1, true) then
+		exit(1)
+	end
+end)

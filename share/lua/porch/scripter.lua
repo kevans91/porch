@@ -30,6 +30,37 @@ local match_valid_cfg = {
 	timeout = true,
 }
 
+local one_valid_cfg = {
+	fail = true,
+}
+
+-- Describe the patterns of the given match actions for diagnostics.
+local function describe_patterns(match_actions)
+	local patterns = {}
+
+	for _, action in ipairs(match_actions) do
+		for pattern in pairs(action.patterns) do
+			patterns[#patterns + 1] = pattern
+		end
+	end
+
+	return table.concat(patterns, "|")
+end
+
+-- Returns the function that match() and one() return to take a table of
+-- properties for the action, e.g., match "foo" { callback = ... }.
+local function cfg_setter(action, valid_cfg)
+	return function(cfg)
+		for k, v in pairs(cfg) do
+			if not valid_cfg[k] then
+				error(k .. " is not a valid cfg field")
+			end
+
+			action[k] = v
+		end
+	end
+end
+
 local function check_prereqs(ctx, action)
 	local current_process = ctx.process
 
@@ -221,7 +252,36 @@ function MatchContext:process_one()
 	end
 
 	if not matched then
-		if not current_ctx:fail(self.action, buffer:contents()) then
+		local action = self.action
+		local contents = buffer:contents()
+		local reason = buffer.eof and "eof" or "timeout"
+		local handled = false
+
+		-- The one() block may handle the failure itself, or return false
+		-- to pass it on to the fail handler.  Anything that it queued up
+		-- is only processed if it handled the failure.
+		if action.fail then
+			local fail_ctx = MatchContext:new()
+			local diag = action:diagnostics()
+			local status
+
+			if reason == "eof" then
+				status = actions.reap(current_process, action.timeout)
+			end
+
+			current_ctx:execute(function()
+				handled = action.fail(contents, diag, reason,
+				    status) ~= false
+			end, fail_ctx)
+
+			if handled and not fail_ctx:empty() then
+				current_ctx.match_ctx_stack:push(fail_ctx)
+				current_ctx.match_ctx = fail_ctx
+			end
+		end
+
+		if not handled and
+		    not current_ctx:fail(action, contents, reason) then
 			self.errors = true
 			return false
 		end
@@ -265,14 +325,14 @@ function script_ctx:execute(func, match_ctx)
 	end
 end
 
-function script_ctx:fail(action, buffer)
+function script_ctx:fail(action, buffer, reason)
 	local diaginfo
 	if action.diagnostics then
 		diaginfo = action:diagnostics()
 	end
 	if self.fail_callback then
 		local restore_ctx = self:state(CTX_FAIL)
-		self.fail_callback(buffer, diaginfo)
+		self.fail_callback(buffer, diaginfo, reason)
 		self:state(restore_ctx)
 
 		return true
@@ -525,19 +585,8 @@ local extra_actions = {
 	},
 	match = {
 		diagnostics = function(action)
-			local ppat = ""
-			local first = true
-
-			for pattern in pairs(action.patterns) do
-				if not first then
-					ppat = ppat .. "|"
-				end
-
-				ppat = ppat .. pattern
-			end
-
 			return string.format("[%s]:%d: match (pattern '%s') failed\n",
-			    action.src, action.line, ppat)
+			    action.src, action.line, describe_patterns({ action }))
 		end,
 		init = function(action, args)
 			local pattern = args[1]
@@ -572,22 +621,17 @@ local extra_actions = {
 
 			action:compile()
 
-			local function set_cfg(cfg)
-				for k, v in pairs(cfg) do
-					if not match_valid_cfg[k] then
-						error(k .. " is not a valid cfg field")
-					end
-
-					action[k] = v
-				end
-			end
-
-			return set_cfg
+			return cfg_setter(action, match_valid_cfg)
 		end,
 	},
 	one = {
 		-- This does its own queue management
 		auto_queue = false,
+		diagnostics = function(action)
+			return string.format("[%s]:%d: one (patterns '%s') failed\n",
+			    action.src, action.line,
+			    describe_patterns(action.match_ctx:items()))
+		end,
 		init = function(action, args)
 			local func = args[1]
 			local parent_ctx = action.ctx.match_ctx
@@ -607,6 +651,11 @@ local extra_actions = {
 					error("Type '" .. chaction.type .. "' not legal in a one() block")
 				end
 			end
+
+			-- Used to reap the process if we hit EOF.
+			action.timeout = action.ctx.timeout
+
+			return cfg_setter(action, one_valid_cfg)
 		end,
 		execute = function(action)
 			action.ctx.match_ctx_stack:push(action.match_ctx)
