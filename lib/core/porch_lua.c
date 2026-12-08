@@ -45,6 +45,15 @@
 
 #define	ORCHLUA_REGEXHANDLE	"porchlua_regex_t"
 
+/*
+ * There's only a regex to free once the pattern has been compiled, and only
+ * until it's been closed.
+ */
+struct porchlua_regex {
+	regex_t			 regex;
+	bool			 compiled;
+};
+
 static struct porchlua_cfg {
 	int			 dirfd;
 	bool			 initialized;
@@ -240,20 +249,21 @@ static int
 porchlua_regcomp(lua_State *L)
 {
 	const char *pattern;
-	regex_t *regex;
+	struct porchlua_regex *self;
 	int error;
 
 	pattern = luaL_checkstring(L, 1);
 
-	regex = lua_newuserdata(L, sizeof(*regex));
+	self = lua_newuserdata(L, sizeof(*self));
+	self->compiled = false;
 	luaL_setmetatable(L, ORCHLUA_REGEXHANDLE);
 
-	if ((error = regcomp(regex, pattern, REG_EXTENDED)) != 0) {
+	if ((error = regcomp(&self->regex, pattern, REG_EXTENDED)) != 0) {
 		char errbuf[64];
 
-		(void)regerror(error, regex, errbuf, sizeof(errbuf));
+		(void)regerror(error, &self->regex, errbuf, sizeof(errbuf));
 
-		/* Pop the regex_t */
+		/* Pop the regex */
 		lua_pop(L, 1);
 
 		luaL_pushfail(L);
@@ -261,6 +271,7 @@ porchlua_regcomp(lua_State *L)
 		return (2);
 	}
 
+	self->compiled = true;
 	return (1);
 }
 
@@ -530,21 +541,22 @@ static int
 porchlua_regex_find(lua_State *L)
 {
 	const char *subject;
-	regex_t *self;
+	struct porchlua_regex *self;
 	regmatch_t match;
 	int error;
 
 	self = luaL_checkudata(L, 1, ORCHLUA_REGEXHANDLE);
 	subject = luaL_checkstring(L, 2);
+	luaL_argcheck(L, self->compiled, 1, "regex is closed");
 
-	error = regexec(self, subject, 1, &match, 0);
+	error = regexec(&self->regex, subject, 1, &match, 0);
 	if (error != 0) {
 		if (error == REG_NOMATCH) {
 			lua_pushnil(L);
 			return (1);
 		}
 
-		return (porchlua_regex_error(L, self, error));
+		return (porchlua_regex_error(L, &self->regex, error));
 	}
 
 	/*
@@ -560,10 +572,18 @@ porchlua_regex_find(lua_State *L)
 static int
 porchlua_regex_close(lua_State *L)
 {
-	regex_t *self;
+	struct porchlua_regex *self;
 
+	/*
+	 * We may be called for both __close and __gc, or for a regex that
+	 * failed to compile, so only free what's there.
+	 */
 	self = luaL_checkudata(L, 1, ORCHLUA_REGEXHANDLE);
-	regfree(self);
+	if (self->compiled) {
+		regfree(&self->regex);
+		self->compiled = false;
+	}
+
 	return (0);
 }
 
