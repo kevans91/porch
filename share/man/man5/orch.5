@@ -1057,10 +1057,10 @@ This block demonstrates bidirectional communication:
 .Bd -literal -offset indent
 spawn("cat")
 
--- The tty we setup is in canonical mode by default, so the trailing \\r is
+-- The tty we setup is in canonical mode by default, so the trailing \er is
 -- necessary for the spawned process to read it (unless the process turns off
 -- canonical mode).
-write "Hello there\\r"
+write "Hello there\er"
 
 match "Hello" {
 	callback = function()
@@ -1073,7 +1073,7 @@ This block demonstrates more complex nested match blocks:
 .Bd -literal -offset indent
 spawn("cat")
 
-write "Hello world\\r"
+write "Hello world\er"
 
 match "Hello" {
 	callback = function()
@@ -1081,7 +1081,7 @@ match "Hello" {
 		match "world" {
 			callback = function()
 				-- ... and additionally write "FRIENDS" out
-				write "FRIENDS\\r"
+				write "FRIENDS\er"
 			end
 		}
 	end
@@ -1098,7 +1098,7 @@ This block demonstrates one blocks:
 .Bd -literal -offset indent
 spawn("cat")
 
-write "One\\r"
+write "One\er"
 
 -- These might feel a little bit awkward
 one(function()
@@ -1110,7 +1110,7 @@ one(function()
 			-- Script execution continues after the one() block that contains
 			-- this match.
 
-			write "One\\r"
+			write "One\er"
 		end
 	}
 
