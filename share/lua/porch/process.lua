@@ -6,6 +6,7 @@
 
 local core = require("porch.core")
 local env = require("porch.env")
+local matchers = require("porch.matchers")
 local tty = core.tty
 
 local debug_categories = {
@@ -36,23 +37,31 @@ function MatchBuffer:new(process, ctx)
 	return obj
 end
 function MatchBuffer:_matches(action)
-	local first, last, callback = action:matches(self.buffer)
+	local buffer = self.buffer
+	local first, last, callback, captures, pattern = action:matches(buffer)
 
 	if not first then
 		return false
 	end
 
+	-- The match object is passed to the callback, and returned by the
+	-- direct API's process:match().
+	local result = matchers.Match:new(buffer, first, last, pattern,
+	    captures)
+
 	-- On match, we need to trim the buffer and signal completion.
 	action.completed = true
-	self.buffer = self.buffer:sub(last + 1)
+	self.buffer = buffer:sub(last + 1)
 
 	-- Return value is not significant, ignored.
 	callback = callback or action.callback
 	if callback then
-		self.ctx:execute(callback)
+		self.ctx:execute(function()
+			return callback(result)
+		end)
 	end
 
-	return true
+	return result
 end
 function MatchBuffer:contents()
 	return self.buffer
@@ -100,11 +109,16 @@ function MatchBuffer:refill(action, timeout)
 	end
 end
 function MatchBuffer:match(action)
-	if not self:_matches(action) and not self.eof then
-		self:refill(action, action.timeout)
+	local result = self:_matches(action)
+
+	if not result and not self.eof then
+		self:refill(function()
+			result = self:_matches(action)
+			return result
+		end, action.timeout)
 	end
 
-	return action.completed
+	return result
 end
 
 -- Wrap a process and perform operations on it.
@@ -534,13 +548,17 @@ function Process:logfile(file, log_writes)
 end
 function Process:match(action)
 	local buffer = self.buffer
-	if not buffer:match(action) then
+	local result = buffer:match(action)
+
+	if not result then
 		if not self.ctx:fail(action, buffer:contents()) then
 			return false
 		end
+
+		return true
 	end
 
-	return true
+	return result
 end
 function Process:set(cfg)
 	for k, v in pairs(cfg) do

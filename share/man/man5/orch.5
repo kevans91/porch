@@ -3,7 +3,7 @@
 .\"
 .\" SPDX-License-Identifier: BSD-2-Clause
 .\"
-.Dd November 2, 2026
+.Dd December 7, 2026
 .Dt ORCH 5
 .Os
 .Sh NAME
@@ -735,6 +735,52 @@ The following properties are available:
 .Bl -tag -width indent
 .It Va callback
 Specifies a function to call if the match succeeds.
+The
+.Va callback
+is passed a match object as its only argument.
+Match objects are instances of
+.Dv porch.matchers.Match
+with the following fields:
+.Bl -tag -width indent
+.It Va text
+The portion of the output buffer that matched.
+.It Va before
+The portion of the output buffer that preceded the match.
+This text is discarded from the buffer along with the match itself.
+.It Va pattern
+The pattern that matched.
+.It Va [1] , Va [2] , No ...
+Any captures from the pattern, in order.
+Captures from the
+.Dq posix
+matcher are always strings, or
+.Dv false
+for a subexpression that did not participate in the match.
+Captures from the
+.Dq default
+matcher are as returned by
+.Fn string.find ,
+so position captures will be numbers.
+Positions are relative to
+.Va text ,
+rather than to the output buffer.
+The
+.Dq plain
+matcher does not produce captures.
+.El
+.Pp
+Match objects also provide the following methods:
+.Bl -tag -width indent
+.It Fn captures
+Returns all captures as multiple values, e.g.,
+.Dl local user, host = m:captures()
+.El
+.Pp
+Converting a match object to a string with
+.Fn tostring
+yields
+.Va text .
+.Pp
 The
 .Va callback
 function may itself construct additional

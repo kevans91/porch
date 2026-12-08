@@ -45,7 +45,7 @@ function MatchAction:dump(level)
 	end
 end
 function MatchAction:matches(buffer)
-	local first, last, cb
+	local first, last, cb, captures, matched
 	local len
 
 	for pattern, def in pairs(self.patterns) do
@@ -55,7 +55,8 @@ function MatchAction:matches(buffer)
 		-- match, to provide predictable semantics.  If any more control than
 		-- that is desired, it should be split up into multiple distinct matches
 		-- or, in a scripter context, switched to a one() block.
-		local tfirst, tlast = self.matcher.match(matcher_arg, buffer)
+		local tfirst, tlast, tcaptures = self.matcher.match(matcher_arg,
+		    buffer)
 		if not tfirst then
 			goto next
 		end
@@ -74,11 +75,12 @@ function MatchAction:matches(buffer)
 		end
 
 		first, last, cb = tfirst, tlast, def.callback
+		captures, matched = tcaptures, pattern
 		len = tlen
 ::next::
 	end
 
-	return first, last, cb
+	return first, last, cb, captures, matched
 end
 
 actions.MatchAction = MatchAction

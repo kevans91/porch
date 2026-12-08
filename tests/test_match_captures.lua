@@ -1,0 +1,61 @@
+--
+-- Copyright (c) 2026 Kyle Evans <kevans@FreeBSD.org>
+--
+-- SPDX-License-Identifier: BSD-2-Clause
+--
+
+require('./libtest')
+local porch = require('porch')
+
+local cat = assert(porch.spawn("cat"))
+cat.timeout = 3
+
+assert(cat:write("count: 15 files\r"))
+
+local m = cat:match("(%d+) (%a+)")
+assert(m, "Match should have succeeded")
+assert(m.text == "15 files", "Unexpected text: " .. tostring(m.text))
+assert(m.before == "count: ", "Unexpected before: " .. tostring(m.before))
+assert(m[1] == "15" and m[2] == "files", "Unexpected captures")
+assert(getmetatable(m) == porch.matchers.Match, "Not a Match object")
+assert(tostring(m) == "15 files", "Unexpected tostring: " .. tostring(m))
+
+local count, what = m:captures()
+assert(count == "15" and what == "files", "Unexpected captures()")
+
+-- Scripts may hang on to match objects, so they shouldn't keep anything else
+-- alive, e.g., the buffer that they were matched against.
+for k in pairs(m) do
+	assert(k == "text" or k == "before" or k == "pattern" or
+	    math.type(k) == "integer", "Unexpected field: " .. tostring(k))
+end
+
+-- With a table of patterns, both the return value and the callback should
+-- reflect the pattern that won.
+assert(cat:write("PANIC: oops\r"))
+assert(cat:write("login: \r"))
+
+local cbm
+m = cat:match({
+	["login:"] = {
+		callback = function(arg)
+			cbm = arg
+		end,
+	},
+	["PANIC: (%a+)"] = {
+		callback = function(arg)
+			cbm = arg
+		end,
+	},
+})
+
+assert(m and m == cbm, "Callback should get the returned match object")
+assert(m.pattern == "PANIC: (%a+)", "Unexpected pattern: " .. m.pattern)
+assert(m[1] == "oops", "Unexpected capture: " .. tostring(m[1]))
+
+m = cat:match("login:( [a-z]+)?", porch.matchers.available.posix)
+assert(m, "Match should have succeeded")
+assert(m.text == "login:", "Unexpected text: " .. tostring(m.text))
+assert(m[1] == false, "Non-participating capture should be false")
+
+assert(cat:close())

@@ -3,7 +3,7 @@
 .\"
 .\" SPDX-License-Identifier: BSD-2-Clause
 .\"
-.Dd June 30, 2025
+.Dd December 7, 2026
 .Dt PORCH 3lua
 .Os
 .Sh NAME
@@ -184,6 +184,15 @@ table, which has the following keys:
 .Dv posix
 (EREs)
 .El
+.Pp
+On success, returns a match object as described for the
+.Va callback
+property of match blocks in
+.Xr orch 5 .
+The same object is passed to any
+.Va callback
+specified in
+.Fa pattern .
 .It Dv process:eof(timeout)
 The
 .Dv eof
