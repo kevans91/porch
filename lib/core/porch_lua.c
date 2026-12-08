@@ -386,6 +386,8 @@ porchlua_spawn(lua_State *L)
 	proc->term = NULL;
 	proc->status = 0;
 	proc->pid = 0;
+	proc->ipc = NULL;
+	proc->termctl = -1;
 	proc->buffered = proc->eof = proc->released = proc->draining = false;
 	proc->error = false;
 	proc->uid = geteuid();

@@ -128,6 +128,10 @@ porch_spawn(int argc, const char *argv[], struct porch_process *p,
 			continue;
 		}
 
+		/* Nothing left for the caller to clean up. */
+		p->termctl = -1;
+		p->pid = 0;
+
 		errno = ENOMEM;
 		return (-1);
 	}

@@ -74,10 +74,13 @@ porchlua_process_wait(struct porch_process *self, int wflags)
 
 		/*
 		 * Of course, if we just reaped the child, then we can't really
-		 * come back from that.
+		 * come back from that.  Forget the pid, as someone else may be
+		 * using it soon.
 		 */
-		if (WIFEXITED(self->status) || WIFSIGNALED(self->status))
+		if (WIFEXITED(self->status) || WIFSIGNALED(self->status)) {
+			self->pid = 0;
 			break;
+		}
 	}
 
 	return (0);
@@ -268,6 +271,12 @@ porchlua_process_continue(lua_State *L)
 	self = luaL_checkudata(L, 1, ORCHLUA_PROCESSHANDLE);
 	if (lua_gettop(L) >= 2)
 		sendsig = lua_toboolean(L, 2);
+
+	if (self->pid == 0) {
+		luaL_pushfail(L);
+		lua_pushstring(L, "process has already terminated");
+		return (2);
+	}
 
 	if (sendsig && kill(self->pid, SIGCONT) != 0)
 		goto failed;
@@ -1522,6 +1531,7 @@ porchlua_process_signal(lua_State *L)
 	} else if (self->pid == 0) {
 		luaL_pushfail(L);
 		lua_pushstring(L, "process has already terminated");
+		return (2);
 	}
 
 	assert(self->pid > 0);
@@ -1549,6 +1559,12 @@ porchlua_process_stop(lua_State *L)
 	 * having stopped.
 	 */
 	self = luaL_checkudata(L, 1, ORCHLUA_PROCESSHANDLE);
+	if (self->pid == 0) {
+		luaL_pushfail(L);
+		lua_pushstring(L, "process has already terminated");
+		return (2);
+	}
+
 	if (kill(self->pid, SIGSTOP) != 0)
 		goto failed;
 
