@@ -84,10 +84,12 @@ function MatchAction:matches(buffer)
 		end
 
 		local tlen = tlast - tfirst
-		if tfirst == first and tlen <= len then
+		if tfirst == first and (tlen < len or
+		    (tlen == len and pattern > matched)) then
 			-- Longer matches take precedence.  If we have two
 			-- patterns that managed to result in the same match,
-			-- then we arbitrarily choose the first one we noticed.
+			-- then we choose the one that sorts first, rather than
+			-- whichever pairs() happened to give us first.
 			goto next
 		end
 

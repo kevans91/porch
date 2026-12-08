@@ -68,4 +68,22 @@ for _ = 1, 2 do
 end
 assert(next(patterns["[0-9]+"]) == nil, "Pattern table was modified")
 
+-- If more than one pattern results in the same match, the one that wins should
+-- not depend on the order that we happen to walk the table in, nor on the order
+-- that the patterns are written in.
+assert(cat:write("Hello\r"))
+m = cat:match({
+	["Hello"] = {},
+	["H.llo"] = {},
+	["He.lo"] = {},
+	["Hel.o"] = {},
+	-- This one sorts first, so it should win.
+	["%u%l+"] = {},
+	["Hell."] = {},
+	["Hel+o"] = {},
+	["H%a+o"] = {},
+})
+assert(m and m.text == "Hello", "Match should have succeeded")
+assert(m.pattern == "%u%l+", "Unexpected pattern: " .. m.pattern)
+
 assert(cat:close())
