@@ -201,6 +201,10 @@ function MatchContext:process_one()
 
 	local tlo
 
+	-- A previous match may have left output in the buffer that we can match
+	-- against, and we won't see it again if we only check as more comes in.
+	match_any()
+
 	while not matched and not buffer.eof do
 		-- We recalculate every iteration to rule out any actions that have
 		-- timed out.  Anything with a timeout lower than our current will be

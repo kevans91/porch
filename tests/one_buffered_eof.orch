@@ -1,0 +1,17 @@
+--
+-- Copyright (c) 2026 Kyle Evans <kevans@FreeBSD.org>
+--
+-- SPDX-License-Identifier: BSD-2-Clause
+--
+
+timeout(1)
+
+-- flush() makes sure that we've seen EOF before we get to the one() block, so
+-- no more output is coming, but what the process left in the buffer should
+-- still be matched.
+spawn("echo", "Fish Dog")
+flush()
+one(function()
+	match "Cat"
+	match "Dog"
+end)
