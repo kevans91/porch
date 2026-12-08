@@ -42,16 +42,23 @@ m = cat:match({
 			cbm = arg
 		end,
 	},
-	["PANIC: (%a+)"] = {
-		callback = function(arg)
-			cbm = arg
-		end,
-	},
+	-- As in a script, a pattern may map to just its callback.
+	["PANIC: (%a+)"] = function(arg)
+		cbm = arg
+	end,
 })
 
 assert(m and m == cbm, "Callback should get the returned match object")
 assert(m.pattern == "PANIC: (%a+)", "Unexpected pattern: " .. m.pattern)
 assert(m[1] == "oops", "Unexpected capture: " .. tostring(m[1]))
+
+-- Patterns may only have the properties that they would in a script.
+local ok, err = pcall(cat.match, cat, { ["login:"] = { timeout = 1 } })
+assert(not ok and err:match("not a valid pattern cfg field"),
+    "Bad pattern property should have been rejected: " .. tostring(err))
+ok, err = pcall(cat.match, cat, { ["login:"] = true })
+assert(not ok and err:match("must map to a callback or a table"),
+    "Bad pattern value should have been rejected: " .. tostring(err))
 
 m = cat:match("login:( [a-z]+)?", porch.matchers.available.posix)
 assert(m, "Match should have succeeded")

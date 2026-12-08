@@ -73,17 +73,10 @@ function DirectProcess:match(pattern, matcher)
 	matcher = matcher or matchers.available.default
 
 	local action = actions.MatchAction:new("match")
-	local patterns
 
-	if type(pattern) == "table" then
-		patterns = pattern
-	else
-		patterns = { [pattern] = {} }
-	end
 	action.timeout = self.timeout
 	action.matcher = matcher
-	action.patterns = patterns
-	action:compile()
+	action:set_patterns(pattern)
 
 	return self._process:match(action)
 end

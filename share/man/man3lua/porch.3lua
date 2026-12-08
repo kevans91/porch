@@ -3,7 +3,7 @@
 .\"
 .\" SPDX-License-Identifier: BSD-2-Clause
 .\"
-.Dd December 7, 2026
+.Dd December 8, 2026
 .Dt PORCH 3lua
 .Os
 .Sh NAME
@@ -184,6 +184,14 @@ table, which has the following keys:
 .Dv posix
 (EREs)
 .El
+.Pp
+.Fa pattern
+may also be a table of patterns, as described for match blocks in
+.Xr orch 5 ,
+where each pattern maps to either a function to call if it is the one that
+matched, or a table with a
+.Va callback
+property.
 .Pp
 On success, returns a match object as described for the
 .Va callback

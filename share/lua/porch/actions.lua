@@ -44,6 +44,42 @@ function MatchAction:dump(level)
 		self.match_ctx:dump(level + 1)
 	end
 end
+-- Properties that each pattern in a table given to match() may have.
+local pattern_valid_cfg = {
+	callback = true,
+}
+
+-- Sets the action's patterns from what was given to match(): either a single
+-- pattern, or a table that maps each pattern to either its callback or a table
+-- of its properties.  The table may belong to the caller and be used again, so
+-- we build our own rather than modify it.
+function MatchAction:set_patterns(pattern)
+	local patterns = {}
+
+	if type(pattern) == "table" then
+		for pat, cfg in pairs(pattern) do
+			if type(cfg) == "function" then
+				cfg = { callback = cfg }
+			elseif type(cfg) ~= "table" then
+				error("pattern '" .. tostring(pat) .. "' must map to " ..
+				    "a callback or a table")
+			end
+
+			for k in pairs(cfg) do
+				if not pattern_valid_cfg[k] then
+					error(k .. " is not a valid pattern cfg field")
+				end
+			end
+
+			patterns[pat] = cfg
+		end
+	else
+		patterns[pattern] = {}
+	end
+
+	self.patterns = patterns
+	self:compile()
+end
 -- Compile the action's patterns if its matcher wants them compiled.  We keep
 -- them on the action rather than in the pattern table, since that may belong
 -- to the caller and be used again.
