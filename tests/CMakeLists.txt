@@ -23,18 +23,36 @@ add_executable(stopwatch stopwatch.c)
 
 target_include_directories(sigcheck PRIVATE ${CMAKE_SOURCE_DIR}/lib)
 
+# The environment that our tests run in against the build products, also
+# recorded in check.env for tools/porch-dev to run individual tests with.
+set(check_env
+	PORCHBIN=${CMAKE_BINARY_DIR}/src/porch
+	PORCHLIB_PATH=${CMAKE_BINARY_DIR}/lib
+	PORCHLUA_PATH=${CMAKE_SOURCE_DIR}/share/lua
+	LUA_VERSION_MAJOR=${LUA_VERSION_MAJOR}
+	LUA_VERSION_MINOR=${LUA_VERSION_MINOR})
+
+set(check_env_sh "")
+foreach(var IN LISTS check_env)
+	string(REGEX REPLACE "^([^=]*)=(.*)$" "export \\1=\"\\2\"\n" var "${var}")
+	string(APPEND check_env_sh "${var}")
+endforeach()
+file(WRITE "${CMAKE_BINARY_DIR}/check.env" "${check_env_sh}")
+
 # check-cli and check-lib are intended to run our tests exclusively against the
 # build products.
 add_custom_target(check-cli
-	COMMAND env PORCHBIN="${CMAKE_BINARY_DIR}/src/porch" PORCHLUA_PATH="${CMAKE_SOURCE_DIR}/share/lua" sh "${CMAKE_CURRENT_BINARY_DIR}/include_test.sh"
-	COMMAND env PORCHBIN="${CMAKE_BINARY_DIR}/src/porch" PORCHLUA_PATH="${CMAKE_SOURCE_DIR}/share/lua" sh "${CMAKE_CURRENT_BINARY_DIR}/basic_test.sh"
-	COMMAND env PORCHBIN="${CMAKE_BINARY_DIR}/src/porch" PORCHLUA_PATH="${CMAKE_SOURCE_DIR}/share/lua" sh "${CMAKE_CURRENT_BINARY_DIR}/porchgen_test.sh"
+	COMMAND env ${check_env} sh "${CMAKE_CURRENT_BINARY_DIR}/include_test.sh"
+	COMMAND env ${check_env} sh "${CMAKE_CURRENT_BINARY_DIR}/basic_test.sh"
+	COMMAND env ${check_env} sh "${CMAKE_CURRENT_BINARY_DIR}/porchgen_test.sh"
 	WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
-	DEPENDS check-setup echo_prompt openv porch printid sigcheck stopwatch)
+	DEPENDS check-setup echo_prompt openv porch printid sigcheck stopwatch
+	VERBATIM)
 add_custom_target(check-lib
-	COMMAND env PORCHLIB_PATH="${CMAKE_BINARY_DIR}/lib" PORCHLUA_PATH="${CMAKE_SOURCE_DIR}/share/lua" LUA_VERSION_MAJOR="${LUA_VERSION_MAJOR}" LUA_VERSION_MINOR="${LUA_VERSION_MINOR}" sh "${CMAKE_CURRENT_BINARY_DIR}/lua_test.sh"
+	COMMAND env ${check_env} sh "${CMAKE_CURRENT_BINARY_DIR}/lua_test.sh"
 	WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
-	DEPENDS check-setup core echo_prompt stopwatch)
+	DEPENDS check-setup core echo_prompt stopwatch
+	VERBATIM)
 
 # check-install does both of the above, but only against an installed porch(1)
 # to confirm that the installation is sane.

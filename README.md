@@ -19,6 +19,22 @@ The project is structured as such:
   - share/lua: the Lua side of porch functionality
   - share/examples, share/man: supporting materials
   - tests: functional tests
+  - tools: helpers for development
+
+## Development
+
+tools/porch-dev runs porch(1), porchgen(1) or rporch(1) out of a build directory
+using the Lua modules in this tree, rather than any that may be installed, e.g.:
+
+    tools/porch-dev -f script.orch -- cat
+
+It also runs tests the same way that `make check` does, either the whole suite
+or just the ones named:
+
+    tools/porch-dev test one_basic test_basic
+
+Either way, the build is brought up to date first.  The build directory defaults
+to build/, but another may be specified with -B or `$PORCH_BUILDDIR`.
 
 ## Notes for porting
 

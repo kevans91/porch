@@ -1,0 +1,131 @@
+#!/bin/sh
+#
+# Copyright (c) 2026 Kyle Evans <kevans@FreeBSD.org>
+#
+# SPDX-License-Identifier: BSD-2-Clause
+#
+
+# Runs porch(1), porchgen(1) or rporch(1) out of a build directory, or runs
+# tests just like `make check` would.  Either way, the build is brought up to
+# date first, and the Lua modules in this tree are used rather than any that
+# may be installed.
+
+usage()
+{
+
+	1>&2 cat <<EOF
+usage: $(basename "$0") [-B builddir] [porch | porchgen | rporch] [args ...]
+       $(basename "$0") [-B builddir] test [name ...]
+
+builddir defaults to \$PORCH_BUILDDIR, or build/ at the top of the tree.
+Tests are named as they are in tests/, with or without their suffix, e.g.,
+one_basic or test_basic.lua; the whole suite is run if none are named.
+EOF
+	exit 1
+}
+
+# Quietly, unless it fails.
+build()
+{
+	local log
+
+	if ! log=$(cmake --build "$builddir" "$@" 2>&1); then
+		1>&2 echo "$log"
+		exit 1
+	fi
+}
+
+topdir=$(realpath "$(dirname "$0")/..")
+builddir="${PORCH_BUILDDIR:-$topdir/build}"
+
+# Anything else is for porch(1), so we can't just getopts here.
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-B)
+		[ $# -ge 2 ] || usage
+		builddir="$2"
+		shift 2
+		;;
+	-B*)
+		builddir="${1#-B}"
+		shift
+		;;
+	*)
+		break
+		;;
+	esac
+done
+
+if [ ! -f "$builddir/CMakeCache.txt" ]; then
+	1>&2 echo "$builddir is not a configured build directory"
+	exit 1
+fi
+builddir=$(realpath "$builddir")
+
+cmd=porch
+case "$1" in
+porch|porchgen|rporch|test)
+	cmd="$1"
+	shift
+	;;
+esac
+
+if [ "$cmd" != "test" ]; then
+	build --target porch
+
+	export PORCHLUA_PATH="$topdir/share/lua"
+	exec "$builddir/src/$cmd" "$@"
+fi
+
+# check-setup copies our tests into the build, but never removes the copies of
+# tests that have since gone away, e.g., after switching branches.  The test
+# scripts run everything that they find, so we clean those up first.
+build
+build --target check-setup
+for f in "$builddir"/tests/*.orch "$builddir"/tests/*.lua \
+    "$builddir"/tests/*.script; do
+	if [ -e "$f" ] && [ ! -e "$topdir/tests/${f##*/}" ]; then
+		rm -f "$f"
+	fi
+done
+
+if [ $# -eq 0 ]; then
+	exec cmake --build "$builddir" --target check
+fi
+
+orch=""
+lua=""
+other=""
+for name in "$@"; do
+	name="${name##*/}"
+	name="${name%.orch}"
+	name="${name%.lua}"
+	name="${name%.sh}"
+
+	if [ -f "$topdir/tests/$name.orch" ]; then
+		orch="$orch $name"
+	elif [ -f "$topdir/tests/$name.lua" ]; then
+		lua="$lua $name"
+	elif [ -f "$topdir/tests/$name.sh" ]; then
+		other="$other $name"
+	else
+		1>&2 echo "No such test: $name"
+		exit 1
+	fi
+done
+
+. "$builddir/check.env"
+cd "$builddir/tests" || exit 1
+
+rc=0
+if [ -n "$orch" ]; then
+	sh ./basic_test.sh $orch || rc=1
+fi
+if [ -n "$lua" ]; then
+	sh ./lua_test.sh $lua || rc=1
+fi
+for name in $other; do
+	sh "./$name.sh" || rc=1
+done
+
+exit "$rc"
