@@ -75,14 +75,8 @@ function DirectProcess:match(pattern, matcher)
 	end
 	action.timeout = self.timeout
 	action.matcher = matcher
-
-	if matcher.compile then
-		for pat, v in pairs(patterns) do
-			v._compiled = action.matcher.compile(pat)
-		end
-	end
-
 	action.patterns = patterns
+	action:compile()
 
 	return self._process:match(action)
 end

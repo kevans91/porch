@@ -44,12 +44,29 @@ function MatchAction:dump(level)
 		self.match_ctx:dump(level + 1)
 	end
 end
+-- Compile the action's patterns if its matcher wants them compiled.  We keep
+-- them on the action rather than in the pattern table, since that may belong
+-- to the caller and be used again.
+function MatchAction:compile()
+	local compile = self.matcher.compile
+
+	if not compile then
+		self.compiled = nil
+		return
+	end
+
+	self.compiled = {}
+	for pattern in pairs(self.patterns) do
+		self.compiled[pattern] = compile(pattern)
+	end
+end
 function MatchAction:matches(buffer)
 	local first, last, cb, captures, matched
 	local len
 
 	for pattern, def in pairs(self.patterns) do
-		local matcher_arg = def._compiled or pattern
+		local matcher_arg = self.compiled and self.compiled[pattern] or
+		    pattern
 
 		-- We use the earliest and longest match, rather than the first to
 		-- match, to provide predictable semantics.  If any more control than

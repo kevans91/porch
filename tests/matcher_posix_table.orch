@@ -1,0 +1,31 @@
+--
+-- Copyright (c) 2026 Kyle Evans <kevans@FreeBSD.org>
+--
+-- SPDX-License-Identifier: BSD-2-Clause
+--
+
+timeout(1)
+matcher("posix")
+
+local matched = 0
+local patterns = {
+	["Goodbye"] = function()
+		exit(1)
+	end,
+	["He[[:alpha:]]{2}o"] = function()
+		matched = matched + 1
+	end,
+}
+
+-- What we write to cat(1) should come straight back to us.  The same table
+-- should work for more than one match.
+write "Hello\r"
+match(patterns)
+write "Hello\r"
+match(patterns)
+
+enqueue(function()
+	if matched ~= 2 then
+		exit(1)
+	end
+end)

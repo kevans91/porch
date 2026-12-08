@@ -58,4 +58,14 @@ assert(m, "Match should have succeeded")
 assert(m.text == "login:", "Unexpected text: " .. tostring(m.text))
 assert(m[1] == false, "Non-participating capture should be false")
 
+-- Pattern tables belong to the caller, so they shouldn't be modified, and they
+-- may be used again.
+local patterns = { ["[0-9]+"] = {} }
+for _ = 1, 2 do
+	assert(cat:write("42\r"))
+	m = cat:match(patterns, porch.matchers.available.posix)
+	assert(m and m.text == "42", "Pattern table should match again")
+end
+assert(next(patterns["[0-9]+"]) == nil, "Pattern table was modified")
+
 assert(cat:close())

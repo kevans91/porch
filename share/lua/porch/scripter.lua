@@ -545,11 +545,15 @@ local extra_actions = {
 			action.timeout = action.ctx.timeout
 			if type(pattern) == "table" then
 				-- The table version allows any of the patterns
-				-- to trigger this match, while also allowing
+				-- to trigger this match, each with their own
+				-- callback.  The script may use the same table
+				-- again, so we build our own rather than
+				-- modifying it.
+				local patterns = {}
+
 				for pat, cfg in pairs(pattern) do
 					if type(cfg) == "function" then
 						cfg = { callback = cfg }
-						pattern[pat] = cfg
 					end
 
 					for k in pairs(cfg) do
@@ -557,21 +561,16 @@ local extra_actions = {
 							error(k .. " is not a valid pattern cfg field")
 						end
 					end
-					if action.matcher.compile then
-						cfg._compiled = action.matcher.compile(pattern)
-					end
-				end
 
-				action.patterns = pattern
-			else
-				local patterns = { [pattern] = {} }
-
-				if action.matcher.compile then
-					patterns[pattern]._compiled = action.matcher.compile(pattern)
+					patterns[pat] = cfg
 				end
 
 				action.patterns = patterns
+			else
+				action.patterns = { [pattern] = {} }
 			end
+
+			action:compile()
 
 			local function set_cfg(cfg)
 				for k, v in pairs(cfg) do
