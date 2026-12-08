@@ -3,7 +3,7 @@
 .\"
 .\" SPDX-License-Identifier: BSD-2-Clause
 .\"
-.Dd December 7, 2026
+.Dd December 8, 2026
 .Dt ORCH 5
 .Os
 .Sh NAME
@@ -770,9 +770,12 @@ section.
 .Pp
 The
 .Fn match
-function takes exactly one argument: a pattern to match against.
-These patterns are Lua patterns, used without modification to check the output
-buffer.
+function takes exactly one argument: either a pattern to match against, or a
+table of patterns as described below.
+By default, these patterns are Lua patterns, used without modification to check
+the output buffer; see
+.Fn matcher
+for the alternatives.
 The
 .Fn match
 returns an anonymous function that may be called again with a table to describe
@@ -845,6 +848,51 @@ The
 .Va timeout
 value is measured in seconds.
 .El
+.Pp
+Given a table of patterns, the
+.Fn match
+block succeeds when any one of the patterns matches.
+The keys of the table are the patterns, and each pattern may have its own
+.Va callback
+to call if it is the one that matched, in place of the
+.Fn match
+block's
+.Va callback .
+Each value in the table is either that callback function, or a table that may
+have a
+.Va callback
+property, e.g., to wait for either a shell prompt or a password prompt:
+.Bd -literal -offset indent
+match {
+	["%$ "] = function()
+		debug("No password required")
+	end,
+	["[Pp]assword:"] = {
+		callback = function()
+			write "hunter2\er"
+			match "%$ "
+		end,
+	},
+}
+.Ed
+.Pp
+If more than one of the patterns match, then the one whose match starts earliest
+in the output buffer is used.
+Of those that start at the same position, the longest match is used, and if
+those are also the same length, then the pattern that sorts first is used.
+The order that the patterns are written in is not significant; use a
+.Fn one
+block if some patterns should take precedence over others.
+The
+.Va pattern
+field of the match object passed to the
+.Va callback
+identifies the pattern that was used.
+.Pp
+The patterns are all interpreted by the current matcher.
+The table is not modified, so the same table may be used for any number of
+.Fn match
+blocks.
 .Ss One Blocks
 Constructing a
 .Dq one
