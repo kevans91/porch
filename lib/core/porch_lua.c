@@ -46,12 +46,15 @@
 #define	ORCHLUA_REGEXHANDLE	"porchlua_regex_t"
 
 /*
- * There's only a regex to free once the pattern has been compiled, and only
- * until it's been closed.
+ * The match array is sized for the compiled pattern's subexpressions and kept
+ * with it, so that we don't need to allocate one for every find().  It's only
+ * allocated once the pattern has been compiled, so it also tells us whether
+ * there's a regex to free.
  */
 struct porchlua_regex {
 	regex_t			 regex;
-	bool			 compiled;
+	regmatch_t		*match;
+	size_t			 nmatch;
 };
 
 static struct porchlua_cfg {
@@ -255,7 +258,7 @@ porchlua_regcomp(lua_State *L)
 	pattern = luaL_checkstring(L, 1);
 
 	self = lua_newuserdata(L, sizeof(*self));
-	self->compiled = false;
+	memset(self, 0, sizeof(*self));
 	luaL_setmetatable(L, ORCHLUA_REGEXHANDLE);
 
 	if ((error = regcomp(&self->regex, pattern, REG_EXTENDED)) != 0) {
@@ -271,7 +274,18 @@ porchlua_regcomp(lua_State *L)
 		return (2);
 	}
 
-	self->compiled = true;
+	self->nmatch = self->regex.re_nsub + 1;
+	self->match = calloc(self->nmatch, sizeof(*self->match));
+	if (self->match == NULL) {
+		/* __gc won't regfree() it without a match array. */
+		regfree(&self->regex);
+		lua_pop(L, 1);
+
+		luaL_pushfail(L);
+		lua_pushstring(L, strerror(ENOMEM));
+		return (2);
+	}
+
 	return (1);
 }
 
@@ -542,14 +556,15 @@ porchlua_regex_find(lua_State *L)
 {
 	const char *subject;
 	struct porchlua_regex *self;
-	regmatch_t match;
+	regmatch_t *match;
 	int error;
 
 	self = luaL_checkudata(L, 1, ORCHLUA_REGEXHANDLE);
 	subject = luaL_checkstring(L, 2);
-	luaL_argcheck(L, self->compiled, 1, "regex is closed");
+	luaL_argcheck(L, self->match != NULL, 1, "regex is closed");
 
-	error = regexec(&self->regex, subject, 1, &match, 0);
+	match = self->match;
+	error = regexec(&self->regex, subject, self->nmatch, match, 0);
 	if (error != 0) {
 		if (error == REG_NOMATCH) {
 			lua_pushnil(L);
@@ -564,9 +579,27 @@ porchlua_regex_find(lua_State *L)
 	 * actually the the character just *after* the match, so we'll just take
 	 * that as-is rather than - 1 + 1.
 	 */
-	lua_pushnumber(L, match.rm_so + 1);
-	lua_pushnumber(L, match.rm_eo);
-	return (2);
+	lua_pushnumber(L, match[0].rm_so + 1);
+	lua_pushnumber(L, match[0].rm_eo);
+
+	/*
+	 * Subexpressions are returned as a table of strings.  Those that did
+	 * not participate in the match are false rather than nil, so that the
+	 * table remains a proper sequence.
+	 */
+	lua_createtable(L, (int)self->regex.re_nsub, 0);
+	for (size_t i = 1; i < self->nmatch; i++) {
+		if (match[i].rm_so == -1) {
+			lua_pushboolean(L, 0);
+		} else {
+			lua_pushlstring(L, &subject[match[i].rm_so],
+			    match[i].rm_eo - match[i].rm_so);
+		}
+
+		lua_rawseti(L, -2, (lua_Integer)i);
+	}
+
+	return (3);
 }
 
 static int
@@ -579,9 +612,11 @@ porchlua_regex_close(lua_State *L)
 	 * failed to compile, so only free what's there.
 	 */
 	self = luaL_checkudata(L, 1, ORCHLUA_REGEXHANDLE);
-	if (self->compiled) {
+	if (self->match != NULL) {
 		regfree(&self->regex);
-		self->compiled = false;
+		free(self->match);
+
+		self->match = NULL;
 	}
 
 	return (0);
