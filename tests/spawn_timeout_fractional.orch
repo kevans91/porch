@@ -1,0 +1,38 @@
+--
+-- Copyright (c) 2026 Kyle Evans <kevans@FreeBSD.org>
+--
+-- SPDX-License-Identifier: BSD-2-Clause
+--
+
+-- Timeouts needn't be whole seconds, but we only wait in whole seconds, so
+-- they're rounded up rather than down.
+timeout(1.75)
+
+-- This should arrive well within the timeout, but after it would have expired
+-- if we had rounded it down.
+spawn("sh", "-c", "sleep 1.25; echo late")
+match "late"
+
+-- We also have to wait for the process to exit at EOF, both for eof() and for a
+-- one() block's fail handler.
+spawn("cat")
+write "^D"
+eof()
+
+local why
+
+spawn("cat")
+write "^D"
+one(function()
+	match "Hello"
+end) {
+	fail = function(_, _, reason)
+		why = reason
+	end,
+}
+
+enqueue(function()
+	if why ~= "eof" then
+		exit(1)
+	end
+end)

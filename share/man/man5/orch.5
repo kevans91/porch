@@ -648,6 +648,20 @@ seconds for subsequent
 blocks.
 The default timeout at script start is 10 seconds.
 .Pp
+This and the timeouts given to
+.Fn eof ,
+.Fn flush ,
+and the
+.Va timeout
+property of
+.Fn match
+blocks may be fractional, but
+.Nm
+only waits in whole seconds, so they are rounded up.
+A timeout only guarantees that
+.Nm
+will wait at least that long.
+.Pp
 This directive is processed immediately.
 .It Fn uid
 Returns the uid of the calling process.

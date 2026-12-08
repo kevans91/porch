@@ -48,6 +48,22 @@ porchlua_process_close_alarm(int signo __unused)
 	/* XXX Ignored, just don't terminate us. */
 }
 
+/*
+ * We only wait in whole seconds, so fractional timeouts are rounded up: better
+ * to wait a little longer than asked than to give up early.
+ */
+static unsigned int
+porchlua_timeout_secs(lua_Number timeout)
+{
+	unsigned int secs;
+
+	secs = timeout;
+	if (secs < timeout)
+		secs++;
+
+	return (secs);
+}
+
 static int
 porchlua_process_wait(struct porch_process *self, int wflags)
 {
@@ -341,7 +357,7 @@ porchlua_process_eof(lua_State *L)
 {
 	struct porch_process *self;
 	struct process_status *pstatus;
-	int timeout;
+	lua_Number timeout;
 
 	self = luaL_checkudata(L, 1, ORCHLUA_PROCESSHANDLE);
 
@@ -353,7 +369,7 @@ porchlua_process_eof(lua_State *L)
 	 */
 	timeout = -1;
 	if (lua_gettop(L) >= 2 && !lua_isnil(L, 2))
-		timeout = luaL_checkinteger(L, 2);
+		timeout = luaL_checknumber(L, 2);
 
 	if (!self->eof) {
 		lua_pushboolean(L, 0);
@@ -376,7 +392,7 @@ porchlua_process_eof(lua_State *L)
 			};
 
 			sigaction(SIGALRM, &sigalrm, NULL);
-			alarm(timeout);
+			alarm(porchlua_timeout_secs(timeout));
 		} else if (timeout == 0) {
 			hang = false;
 		}
@@ -987,7 +1003,7 @@ porchlua_process_read(lua_State *L)
 			lua_pushstring(L, "Invalid timeout");
 			return (2);
 		} else {
-			timeout = MAX(timeout, 1);
+			timeout = MAX(porchlua_timeout_secs(timeout), 1);
 		}
 
 		tv.tv_sec = timeout;
