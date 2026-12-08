@@ -1,0 +1,87 @@
+Changes since 1.2
+
+Highlights:
+ - Added stop() and continue() to stop and resume the process, as well as
+    stopped() in porch(3lua) (e22e1b3, edfedff, ced1d41, 9c3ca31)
+ - Added setid(), setgroups(), uid() and gid() to run processes with different
+    credentials (27b47f2, c2f7cf4, ad33366, 56b5ec6, b9e2c33, 126690a, 4b76bab)
+ - porch(1) and rporch(1): added -i to include Lua files that extend the
+    script's environment (ddb525f)
+ - Added per-write logging configuration to write(), to keep a write out of
+    the log or to log a redacted string in its place (cc1232a, e79670c,
+    66421e0)
+ - stty() may now be used after the process has been released, e.g., to
+    disable ECHO once it's started (9d4f4be)
+ - Exposed pairs(), ipairs() and next() to scripts (e2838a1)
+ - Match callbacks are now passed a match object with the matched text, the
+    text before it, the pattern that matched and any captures; process:match()
+    returns it in porch(3lua) (6faabce, 1e22f82)
+ - one() blocks may now have their own fail handler, and a failed one() block
+    now prints a diagnostic like match() does (9d7bb89)
+ - Fail handlers are now passed a diagnostic string and the reason for the
+    failure, "timeout" or "eof"; process:match() also returns the reason in
+    porch(3lua) (064de2e, 9d7bb89, ea5d021)
+ - Added rematch() to process a one() block again, for prompts that may appear
+    any number of times or in any order (8cf68dc)
+ - Documented passing match() a table of patterns, each with its own callback,
+    in orch(5) and porch(3lua) (38aa696, 3ea0729)
+ - porchgen(1) now records scripts that replay much more faithfully: echoed
+    input is kept out of matches, matches are recorded before the input that
+    follows them, control characters and escapes are passed through as-is,
+    forwarded signals are recorded, and the process' window size is kept in
+    sync (a7f4fa3, 81046d6, d92ce54, 941d890, 4a0ff4c, e52b5f0, ac05e59,
+    3c13e8d, 609a98c, ccd68ef)
+ - porchgen(1)'s session now behaves like a normal terminal: no doubled echo,
+    passwords stay hidden, ^S, ^Q and ^V reach the process, and terminating
+    signals are forwarded to it (34cd02b, 8b9b8b8, af23bc1, 5a0aaea)
+
+Notable fixes:
+ - Variables unset with setenv(key, false) are now actually removed from the
+    spawned process' environment (21ad0c0)
+ - eof() now reliably notices a process killed by a signal that the script
+    didn't send it (36f9242)
+ - write() no longer treats the character after an escaped one as quoted,
+    e.g., "\\^D" now sends a backslash followed by VEOF (4581333)
+ - one() now matches output that's already buffered, rather than waiting for
+    more to arrive (cb2c68c)
+ - Pattern tables now work with matchers that compile their patterns, such as
+    posix, and may be used for more than one match (c7dc3a6)
+ - When more than one pattern in a table results in the same match, the one
+    that sorts first now consistently wins, rather than whichever one Lua's
+    table order happened to give us (5d60c1b)
+ - A posix pattern that fails to compile no longer has an uninitialized regex
+    freed when it's collected (1fa5715)
+ - process:match() in porch(3lua) now accepts a function as a pattern's
+    callback in a table of patterns, as match() does, rather than failing
+    (3ea0729)
+ - Processes that are never explicitly closed are now torn down when they're
+    collected, rather than leaked, e.g., when a script raises an error (51d32c0)
+ - Once the process has been reaped, stop() and continue() no longer signal
+    porch's own process group, close() no longer signals its old pid, and
+    signal() fails rather than crashing (de136a2)
+ - eof() now accepts a timeout that isn't a whole number of seconds, including
+    the default set with timeout(), and fractional timeouts are now rounded up
+    rather than down when matching, so that we always wait at least as long as
+    asked (c3b9ab9)
+ - Fixed porchgen(1) not exiting with the process on Linux (bfb091c)
+ - Options meant for the command are no longer parsed as our own with glibc,
+    e.g., `porchgen -f x sh -c ...` (475b37a)
+ - The pty is no longer closed as soon as EOF is seen, which could kill a
+    process that hadn't exited yet with SIGHUP (0bedd0d)
+
+Compatibility notes:
+ - Processes are now terminated with SIGTERM rather than SIGINT, still
+    followed by SIGKILL after five seconds (e8ae6d0)
+ - An eof() callback no longer prevents eof() from failing if the process was
+    killed by a signal that the script didn't send it (36f9242)
+ - process:match() in porch(3lua) now returns a match object rather than true
+    on success, and match callbacks are now passed the match object, which
+    matters for functions used directly as a callback, e.g.,
+    `callback = flush` (1e22f82)
+ - A process that's no longer referenced is now killed with SIGKILL when it's
+    garbage collected, rather than left running until porch exits; scripts
+    using porch(3lua) should keep a reference to any process that they still
+    need (51d32c0)
+ - process:match() in porch(3lua) now rejects properties other than callback
+    for a pattern in a table of patterns, as match() does, rather than
+    ignoring them (3ea0729)
