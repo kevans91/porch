@@ -257,6 +257,42 @@ again:
 	return (1);
 }
 
+/*
+ * We may be collected at any time, e.g., while close() is waiting on another
+ * process with an alarm set, so we neither wait for the process to exit on its
+ * own nor touch SIGALRM.  Nothing is left to care about its output, so it's
+ * simply killed.
+ */
+static int
+porchlua_process_gc(lua_State *L)
+{
+	struct porch_process *self;
+
+	self = luaL_checkudata(L, 1, ORCHLUA_PROCESSHANDLE);
+	if (self->pid != 0 && kill(self->pid, SIGKILL) == -1)
+		warn("kill %d", SIGKILL);
+
+	/*
+	 * Drop the pty before we wait, rather than risk waiting for it to be
+	 * drained on systems like Darwin/XNU.
+	 */
+	porch_ipc_close(self->ipc);
+	self->ipc = NULL;
+
+	if (self->termctl != -1)
+		close(self->termctl);
+	self->termctl = -1;
+
+	if (self->pid != 0) {
+		while (waitpid(self->pid, &self->status, 0) == -1 &&
+		    errno == EINTR)
+			continue;
+		self->pid = 0;
+	}
+
+	return (0);
+}
+
 static int
 porchlua_process_continue(lua_State *L)
 {
@@ -1679,8 +1715,8 @@ static const luaL_Reg porchlua_process[] = {
 
 static const luaL_Reg porchlua_process_meta[] = {
 	{ "__index", NULL },	/* Set during registration */
-	{ "__gc", porchlua_process_close },
-	{ "__close", porchlua_process_close },
+	{ "__gc", porchlua_process_gc },
+	{ "__close", porchlua_process_gc },
 	{ NULL, NULL },
 };
 
